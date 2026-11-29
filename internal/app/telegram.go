@@ -267,7 +267,7 @@ func NewTelegramBot(config *Config, client Client) (*TelegramBot, error) {
 	log.Printf("[telegram] bot authorized: @%s", me.Result.Username)
 
 	// Initialize i18n manager
-	i18nManager, err := NewI18nManager("locales", "en")
+	i18nManager, err := newBundledI18nManager("en")
 	if err != nil {
 		log.Printf("[telegram] warning: i18n initialization failed: %v", err)
 		// Don't fail - we can still run without i18n
