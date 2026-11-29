@@ -217,7 +217,9 @@ func (t *TelegramBot) fleetAskBatch(key chatKey, batch milestoneBatch) {
 
 // handleFleetBatchCallback answers the batch confirmation.
 func (t *TelegramBot) handleFleetBatchCallback(key chatKey, userID int64, queryID, action, batchID string) {
+	log.Printf("[fleet] milestone batch %s callback received: action=%s", batchID, action)
 	answer := func(msgKey string) {
+		log.Printf("[fleet] milestone batch %s callback outcome: %s", batchID, msgKey)
 		t.answerCallbackQuery(queryID, fleetClip(t.fleetMsg(key.chatID, msgKey, nil), 190))
 	}
 	if t.fleet == nil || t.fleet.Milestones == nil {
@@ -241,6 +243,7 @@ func (t *TelegramBot) handleFleetBatchCallback(key chatKey, userID int64, queryI
 	}
 	changed, err := t.fleet.Milestones.Resolve(ctx, batch.ID, status)
 	if err != nil {
+		log.Printf("[fleet] milestone batch %s callback could not update status: %v", batchID, err)
 		t.answerCallbackQuery(queryID, fleetClip(err.Error(), 190))
 		return
 	}
@@ -248,6 +251,7 @@ func (t *TelegramBot) handleFleetBatchCallback(key chatKey, userID int64, queryI
 		answer("fleet_batch_already_answered")
 		return
 	}
+	log.Printf("[fleet] milestone batch %s status changed to %s", batchID, status)
 	t.answerCallbackQuery(queryID, "")
 	batch.Status = status
 	if status == batchActive {

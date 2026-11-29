@@ -3,11 +3,13 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
+
+	"claude-tg-agent/locales"
 )
 
 // I18nManager 管理多國語系訊息
@@ -26,16 +28,24 @@ type LanguageBundle struct {
 
 // NewI18nManager 建立新的 i18n 管理器
 func NewI18nManager(localesDir string, defaultLang string) (*I18nManager, error) {
+	return newI18nManager(os.DirFS(localesDir), localesDir, defaultLang)
+}
+
+func newBundledI18nManager(defaultLang string) (*I18nManager, error) {
+	return newI18nManager(locales.Bundles, "bundled locales", defaultLang)
+}
+
+func newI18nManager(bundles fs.FS, source, defaultLang string) (*I18nManager, error) {
 	manager := &I18nManager{
 		languages: make(map[string]*LanguageBundle),
 		default_:  defaultLang,
 	}
 
 	// 從目錄載入所有語系檔案
-	entries, err := os.ReadDir(localesDir)
+	entries, err := fs.ReadDir(bundles, ".")
 	if err != nil {
 		if os.IsNotExist(err) {
-			log.Printf("[i18n] Locales directory not found: %s", localesDir)
+			log.Printf("[i18n] Locales directory not found: %s", source)
 			return manager, nil
 		}
 		return nil, fmt.Errorf("failed to read locales directory: %w", err)
@@ -50,12 +60,11 @@ func NewI18nManager(localesDir string, defaultLang string) (*I18nManager, error)
 			continue
 		}
 
-		filePath := filepath.Join(localesDir, entry.Name())
 		langCode := strings.TrimSuffix(entry.Name(), ".json")
 
-		bundle, err := loadLanguageBundle(filePath)
+		bundle, err := loadLanguageBundle(bundles, entry.Name())
 		if err != nil {
-			log.Printf("[i18n] Failed to load language file %s: %v", filePath, err)
+			log.Printf("[i18n] Failed to load language file %s from %s: %v", entry.Name(), source, err)
 			continue
 		}
 
@@ -64,15 +73,15 @@ func NewI18nManager(localesDir string, defaultLang string) (*I18nManager, error)
 	}
 
 	if len(manager.languages) == 0 {
-		return nil, fmt.Errorf("no language bundles loaded from %s", localesDir)
+		return nil, fmt.Errorf("no language bundles loaded from %s", source)
 	}
 
 	return manager, nil
 }
 
 // loadLanguageBundle 載入語系檔案
-func loadLanguageBundle(filePath string) (*LanguageBundle, error) {
-	data, err := os.ReadFile(filePath)
+func loadLanguageBundle(bundles fs.FS, name string) (*LanguageBundle, error) {
+	data, err := fs.ReadFile(bundles, name)
 	if err != nil {
 		return nil, err
 	}

@@ -441,7 +441,7 @@ func TestMilestoneSummaryAndLocales(t *testing.T) {
 		t.Fatalf("text = %q", text)
 	}
 
-	i18n, err := NewI18nManager("../../locales", "zh-TW")
+	i18n, err := newBundledI18nManager("zh-TW")
 	if err != nil {
 		t.Fatal(err)
 	}
