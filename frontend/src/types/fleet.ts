@@ -170,7 +170,7 @@ export interface FleetDelivery {
   completed: FleetDeliveryItem[];
   pending: FleetDeliveryItem[];
   limits: FleetDeliveryItem[];
-  next: "approve" | "decide" | "rerun" | "wait" | "none";
+  next: "approve" | "decide" | "review_merge" | "rerun" | "wait" | "none";
   pr_url: string;
   pr_number: number;
   /** Per-item acceptance; empty when the task has no criteria on record. */
@@ -322,7 +322,7 @@ export interface FleetEpicReply {
 /** Whether GitHub can be written for a project right now. */
 export interface FleetGitHubStatus {
   available: boolean;
-  reason: "" | "no_remote" | "auth_required";
+  reason: "" | "no_remote" | "auth_required" | "check_failed";
 }
 
 export interface FleetMilestone {
