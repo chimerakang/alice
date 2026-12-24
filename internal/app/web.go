@@ -296,16 +296,18 @@ func (wi *WebInterface) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 // liveness judges the service from in-memory state only: the process answers
-// and Telegram polling is current.
+// and Telegram polling worked recently. Failing polls alone are not enough: the
+// state says "degraded" while the poller retries, and the service turns
+// unhealthy only once the last success is too old ("stale").
 func (wi *WebInterface) liveness(now time.Time) (health, telegram string, lastSuccess time.Time) {
 	// Without a bot (API-only mode, tests) there is no poller to judge.
 	telegram = "active"
 	if wi.bot != nil {
 		telegram, lastSuccess = wi.bot.pollHealth.snapshot(now)
 	}
-	health = "healthy"
-	if telegram != "active" {
-		health = "unhealthy"
+	health = "unhealthy"
+	if telegram == "active" || (telegram == "degraded" && !lastSuccess.IsZero()) {
+		health = "healthy"
 	}
 	return health, telegram, lastSuccess
 }

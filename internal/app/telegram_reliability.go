@@ -13,8 +13,12 @@ import (
 )
 
 const (
-	telegramPollTimeout     = 75 * time.Second // Longer than Telegram's 60-second long poll.
-	telegramPollStaleAfter  = 3 * telegramPollTimeout
+	telegramPollTimeout = 75 * time.Second // Longer than Telegram's 60-second long poll.
+	// telegramPollStaleAfter is how long polling may go without a success
+	// before the service counts as unhealthy and the watchdog restarts it.
+	// Telegram answers 502 for a minute or two most mornings; a restart
+	// cannot fix that, and it kills running Fleet tasks.
+	telegramPollStaleAfter  = 4 * telegramPollTimeout
 	telegramMaxSendAttempts = 3
 )
 
@@ -72,12 +76,12 @@ func (h *telegramPollingHealth) snapshot(now time.Time) (string, time.Time) {
 	switch {
 	case h.stopped:
 		return "stopped", h.lastSuccess
+	case !h.lastSuccess.IsZero() && now.Sub(h.lastSuccess) > telegramPollStaleAfter:
+		return "stale", h.lastSuccess
 	case h.failures > 0 && (h.lastSuccess.IsZero() || h.failures >= 3):
 		return "degraded", h.lastSuccess
 	case h.lastSuccess.IsZero():
 		return "starting", h.lastSuccess
-	case now.Sub(h.lastSuccess) > telegramPollStaleAfter:
-		return "stale", h.lastSuccess
 	default:
 		return "active", h.lastSuccess
 	}

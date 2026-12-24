@@ -202,7 +202,7 @@ func TestHealthAllowsTransientPollingRecovery(t *testing.T) {
 	h.record(errors.New("still offline"))
 	h.record(errors.New("still offline"))
 	if state, _ := h.snapshot(time.Now()); state != "degraded" {
-		t.Fatalf("repeated failures not unhealthy: %s", state)
+		t.Fatalf("repeated failures not reported: %s", state)
 	}
 	h.record(nil)
 	if state, _ := h.snapshot(time.Now()); state != "active" {
