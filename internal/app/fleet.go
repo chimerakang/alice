@@ -72,6 +72,20 @@ type FleetConfig struct {
 	// defaultFleetVerifyStepTimeout; a busy machine needs more than a quiet
 	// one, since a timed-out check counts as a failed one.
 	VerifyStepTimeoutMinutes int `json:"verify_step_timeout_minutes"`
+	// RequireVerifyCommands refuses a ship task for a project that has no
+	// verify commands, since nothing could accept its result. Off by
+	// default: such a task is dispatched as before, and the audit log marks
+	// it as unverified.
+	RequireVerifyCommands bool `json:"require_verify_commands"`
+	// DirectPRDoneOnMerge keeps a direct-pr task waiting for review until
+	// its pull request is merged, instead of counting it as done once the
+	// pull request is opened. Off by default.
+	DirectPRDoneOnMerge bool `json:"direct_pr_done_on_merge"`
+	// ReconcileIntervalMinutes is how often tasks waiting on the owner are
+	// compared with their pull request and issue on GitHub, so that work
+	// finished outside the fleet leaves the inbox. Zero uses the fleet's
+	// default; a negative value turns it off.
+	ReconcileIntervalMinutes int `json:"reconcile_interval_minutes"`
 	// OwnerUserID is the Telegram user the fleet reports to, and the only
 	// one who may approve, merge or wave a task through. Defaults to the
 	// first of allowed_user_ids.
@@ -162,9 +176,12 @@ type FleetService struct {
 	Runner    *fleet.Runner
 	Scheduler *fleet.Scheduler
 	Watcher   *fleet.Watcher
-	Commander *fleet.Commander
-	Bus       *fleet.Bus
-	IssueSync *FleetIssueSync
+	// Reconciler closes waiting tasks whose pull request or issue was
+	// settled on GitHub. Nil when turned off.
+	Reconciler *fleet.Reconciler
+	Commander  *fleet.Commander
+	Bus        *fleet.Bus
+	IssueSync  *FleetIssueSync
 	// Accept is the per-item acceptance log.
 	Accept *acceptStore
 	// Milestones works through whole GitHub milestones.
@@ -238,7 +255,7 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 		DefaultModel: defaultModel,
 		Budget:       budget,
 	}
-	deliverer := &fleet.Deliverer{Store: store}
+	deliverer := &fleet.Deliverer{Store: store, DirectPRDoneOnMerge: cfg.DirectPRDoneOnMerge}
 	// The tracker still ticks checklist items; what the issue is told, and
 	// when it is closed, is FleetIssueSync's.
 	issues := &fleet.IssueTracker{Store: store, NoComments: true}
@@ -267,6 +284,12 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 		Commander: &fleet.Commander{Store: store, Scheduler: sched, Deliverer: deliverer, Issues: issues},
 		Bus:       &fleet.Bus{Store: store},
 		IssueSync: &FleetIssueSync{Store: store, Host: ghFleetIssueHost{}},
+	}
+	if cfg.ReconcileIntervalMinutes >= 0 {
+		svc.Reconciler = &fleet.Reconciler{
+			Store:    store,
+			Interval: time.Duration(cfg.ReconcileIntervalMinutes) * time.Minute,
+		}
 	}
 	matcher, err := cfg.ScoutQuota.errorMatcher()
 	if err != nil {
@@ -323,6 +346,9 @@ func (f *FleetService) Start(ctx context.Context) error {
 	})
 	f.run("fleet.scheduler", func() error { return f.Scheduler.Run(ctx) })
 	f.run("fleet.watcher", func() error { return f.Watcher.Run(ctx) })
+	if f.Reconciler != nil {
+		f.run("fleet.reconciler", func() error { return f.Reconciler.Run(ctx) })
+	}
 	f.run("fleet.issue_sync", func() error { return f.IssueSync.Run(ctx, f.Bus) })
 	f.run("fleet.milestones", func() error { return f.Milestones.Run(ctx, f.Bus) })
 	return nil
