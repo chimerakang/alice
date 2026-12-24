@@ -129,6 +129,7 @@ const (
 	issueStageUnconfirmed      = "unconfirmed"
 	issueStagePRClosed         = "pr_closed"
 	issueStageProblem          = "problem"
+	issueStageCancelled        = "cancelled"
 )
 
 func (s *FleetIssueSync) interval() time.Duration {
@@ -174,6 +175,7 @@ func (s *FleetIssueSync) Run(ctx context.Context, bus *fleet.Bus) error {
 func (s *FleetIssueSync) Reconcile(ctx context.Context) {
 	tasks, err := s.Store.ListTasks(ctx, fleet.TaskFilter{Statuses: []fleet.Status{
 		fleet.StatusRunning, fleet.StatusVerifying, fleet.StatusReviewReady, fleet.StatusNeedsDecision, fleet.StatusFailed, fleet.StatusDone,
+		fleet.StatusCancelled,
 	}})
 	if err != nil {
 		log.Printf("[fleet] issue sync: list tasks: %v", err)
@@ -255,8 +257,14 @@ func (s *FleetIssueSync) Sync(ctx context.Context, taskID string, opts IssueSync
 		return nil, nil
 	}
 	switch task.Status {
-	case fleet.StatusQueued, fleet.StatusCancelled:
+	case fleet.StatusQueued:
 		return nil, nil
+	case fleet.StatusCancelled:
+		// Correct what the issue was told; a task cancelled before it
+		// started never commented, so there is nothing to correct.
+		if synced, err := s.syncedBefore(ctx, task.ID); err != nil || !synced {
+			return nil, err
+		}
 	}
 	project, err := s.Store.GetProject(ctx, task.ProjectID)
 	if err != nil {
@@ -286,6 +294,17 @@ func (s *FleetIssueSync) Sync(ctx context.Context, taskID string, opts IssueSync
 		_, _ = s.Store.AppendEvent(ctx, task.ID, fleetEventIssueSyncResult, payload)
 	}
 	return res, nil
+}
+
+// syncedBefore reports whether a sync was ever tried for the task. A failed
+// try counts: GitHub may have taken the comment before the call broke off.
+func (s *FleetIssueSync) syncedBefore(ctx context.Context, taskID string) (bool, error) {
+	for _, kind := range []string{fleetEventIssueSyncResult, fleetEventIssueSyncError} {
+		if _, ok, err := s.Store.LastEvent(ctx, taskID, kind); err != nil || ok {
+			return ok, err
+		}
+	}
+	return false, nil
 }
 
 func (s *FleetIssueSync) errorAfter(ctx context.Context, taskID string, id int64) bool {
@@ -502,6 +521,14 @@ func renderIssueComment(in issueSyncInput, d closeDecision) string {
 		}
 		fmt.Fprintf(&sb, "%s（任務 `%s`）\n\n- 原因: %s\n", title, task.ID, issueFirstNonEmpty(task.StatusReason, "未說明"))
 		writeIssueFacts(&sb, task)
+	case issueStageCancelled:
+		// The status reason names the operator's account, so it stays out
+		// of a comment others can read.
+		fmt.Fprintf(&sb, "🛑 **任務已取消**（任務 `%s`）\n\n- 結果: 任務已停止，不會繼續執行\n", task.ID)
+		if task.PRURL != "" {
+			fmt.Fprintf(&sb, "- PR: %s\n", task.PRURL)
+		}
+		writeIssueFacts(&sb, task)
 	}
 
 	sb.WriteString("\n**Issue 狀態**\n")
@@ -634,6 +661,8 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 			// It may have been merged or closed on the forge.
 			s.resolvePR(ctx, &in)
 		}
+	case fleet.StatusCancelled:
+		in.Stage = issueStageCancelled
 	case fleet.StatusDone:
 		s.resolveDone(ctx, &in)
 	default:
@@ -744,7 +773,7 @@ func issueCriteriaCovered(state acceptState, issue *ghissue.IssueContext) bool {
 // when an operator asks.
 func settledStage(in issueSyncInput, d closeDecision) bool {
 	switch in.Stage {
-	case issueStageProblem, issueStageLocalMerged, issueStagePRClosed:
+	case issueStageProblem, issueStageLocalMerged, issueStagePRClosed, issueStageCancelled:
 		return true
 	case issueStageMerged, issueStageEvidenceComplete:
 		return in.Task.Status != fleet.StatusReviewReady && (d.Close || d.AlreadyClosed || !in.Authorized)

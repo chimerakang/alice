@@ -194,6 +194,47 @@ func TestIssueSyncReviewReadyKeepsIssueOpen(t *testing.T) {
 	}
 }
 
+func TestIssueSyncCancelledTaskStopsSayingItRuns(t *testing.T) {
+	e := newIssueSyncEnv(t)
+	ctx := context.Background()
+	task := e.task(213, fleet.TrustDirectPR, nil, fleet.StatusRunning)
+	e.run(task, IssueSyncOptions{})
+	contains(t, e.host.commentFor(task.ID), "處理中")
+
+	if _, err := e.svc.Store.Transition(ctx, task.ID, fleet.StatusCancelled, "cancelled by 12345"); err != nil {
+		t.Fatal(err)
+	}
+	// The first try fails; the timer retries it.
+	e.host.failComm, e.host.failOnce = errors.New("GitHub is down"), true
+	if _, err := e.sync.Sync(ctx, task.ID, IssueSyncOptions{}); err == nil {
+		t.Fatal("expected the failed update to be reported")
+	}
+	e.sync.Reconcile(ctx)
+	body := e.host.commentFor(task.ID)
+	contains(t, body, "任務已取消", "維持開啟")
+	for _, bad := range []string{"處理中", "執行中", "12345", "已合併"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("comment must not say %q:\n%s", bad, body)
+		}
+	}
+	if len(e.host.closed) != 0 {
+		t.Fatal("cancelling must not close the issue")
+	}
+	writes := e.host.writes
+	e.sync.Reconcile(ctx)
+	if e.host.writes != writes {
+		t.Fatal("a settled cancellation was written again")
+	}
+}
+
+func TestIssueSyncCancelledWhileQueuedStaysSilent(t *testing.T) {
+	e := newIssueSyncEnv(t)
+	task := e.task(213, fleet.TrustDirectPR, nil, fleet.StatusCancelled)
+	if res := e.run(task, IssueSyncOptions{}); res != nil || e.host.writes != 0 {
+		t.Fatalf("a task that never started must not comment: %+v, %d writes", res, e.host.writes)
+	}
+}
+
 func TestIssueSyncDirectPRReportsOnlyPRReady(t *testing.T) {
 	e := newIssueSyncEnv(t)
 	task := e.task(213, fleet.TrustDirectPR, &yes, append(toReview, fleet.StatusDone)...)
