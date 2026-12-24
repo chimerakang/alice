@@ -107,3 +107,35 @@ func TestHealthLiveReflectsPollingWithoutStorage(t *testing.T) {
 		}
 	}
 }
+
+// Telegram answers 502 for a minute or two most mornings. The probe must ride
+// that out, and still report an outage that lasts.
+func TestLivenessRidesOutShortTelegramOutage(t *testing.T) {
+	bot := &TelegramBot{}
+	wi := &WebInterface{bot: bot}
+	bot.pollHealth.record(nil)
+	_, start := bot.pollHealth.snapshot(time.Now())
+	for i := 0; i < 4; i++ {
+		bot.pollHealth.record(&telegramAPIError{Code: http.StatusBadGateway})
+	}
+	for _, tc := range []struct {
+		after            time.Duration
+		health, telegram string
+	}{
+		{10 * time.Second, "healthy", "degraded"},
+		{telegramPollStaleAfter - time.Second, "healthy", "degraded"},
+		{telegramPollStaleAfter + time.Second, "unhealthy", "stale"},
+	} {
+		if health, telegram, _ := wi.liveness(start.Add(tc.after)); health != tc.health || telegram != tc.telegram {
+			t.Errorf("after %v: %s/%s, want %s/%s", tc.after, health, telegram, tc.health, tc.telegram)
+		}
+	}
+	bot.pollHealth.record(nil)
+	if health, telegram, _ := wi.liveness(time.Now()); health != "healthy" || telegram != "active" {
+		t.Errorf("after recovery: %s/%s", health, telegram)
+	}
+	bot.pollHealth.stop()
+	if health, _, _ := wi.liveness(time.Now()); health != "unhealthy" {
+		t.Error("a stopped poller must be unhealthy")
+	}
+}
