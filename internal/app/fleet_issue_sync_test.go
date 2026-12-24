@@ -227,6 +227,44 @@ func TestIssueSyncCancelledTaskStopsSayingItRuns(t *testing.T) {
 	}
 }
 
+// The reconciler cancels a waiting task because its issue was closed.
+func TestIssueSyncCancelledTaskReportsClosedIssue(t *testing.T) {
+	e := newIssueSyncEnv(t)
+	ctx := context.Background()
+	task := e.task(213, fleet.TrustLocalOnly, &yes, toReview...)
+	e.run(task, IssueSyncOptions{})
+	e.host.issues[213].State = "CLOSED"
+	if _, err := e.svc.Store.Transition(ctx, task.ID, fleet.StatusCancelled, "issue #213 was closed outside the fleet"); err != nil {
+		t.Fatal(err)
+	}
+
+	// While the issue cannot be read, its state must not be guessed.
+	issue, before := e.host.issues[213], e.host.commentFor(task.ID)
+	delete(e.host.issues, 213)
+	if _, err := e.sync.Sync(ctx, task.ID, IssueSyncOptions{}); err == nil {
+		t.Fatal("expected the failed read to be reported")
+	}
+	if got := e.host.commentFor(task.ID); got != before {
+		t.Fatalf("comment changed without knowing the issue's state:\n%s", got)
+	}
+
+	e.host.issues[213] = issue
+	e.sync.Reconcile(ctx)
+	body := e.host.commentFor(task.ID)
+	contains(t, body, "任務已取消", "已關閉")
+	if strings.Contains(body, "維持開啟") {
+		t.Errorf("comment says a closed issue is open:\n%s", body)
+	}
+	if len(e.host.closed) != 0 {
+		t.Fatal("cancelling must not close the issue")
+	}
+	writes := e.host.writes
+	e.sync.Reconcile(ctx)
+	if e.host.writes != writes {
+		t.Fatal("a settled cancellation was written again")
+	}
+}
+
 func TestIssueSyncCancelledWhileQueuedStaysSilent(t *testing.T) {
 	e := newIssueSyncEnv(t)
 	task := e.task(213, fleet.TrustDirectPR, nil, fleet.StatusCancelled)

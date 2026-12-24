@@ -676,6 +676,16 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 			in.Issue = issue
 		}
 	}
+	if in.Stage == issueStageCancelled {
+		// A task is often cancelled because its issue was closed. This is the
+		// last thing the issue is told, so rather than guess its state, fail
+		// and let the timer retry.
+		issue, err := s.Host.Fetch(ctx, project.RepoPath, task.Source.IssueNumber)
+		if err != nil {
+			return nil, fmt.Errorf("read issue #%d: %w", task.Source.IssueNumber, err)
+		}
+		in.Issue = issue
+	}
 	if in.Stage == issueStageMerged || in.Stage == issueStageEvidenceComplete {
 		in.Siblings = s.siblings(ctx, task)
 		if s.Acceptance != nil {
