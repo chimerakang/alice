@@ -175,7 +175,14 @@ func (f *FleetService) SeedCriteria(ctx context.Context, taskID, source string, 
 // DispatchIssue queues a ship or scout task for an issue like the fleet's
 // own dispatcher, and also keeps the criteria with their IDs and tells the
 // agent how to report on them. Anything but an issue goes to the Commander.
+//
+// A ship task for a project with no verify commands is refused with
+// fleet.ErrNoVerifyCommands when fleet.require_verify_commands is set.
+// Otherwise it is let through, as it always was.
 func (f *FleetService) DispatchIssue(ctx context.Context, actor fleet.Actor, req fleet.DispatchRequest) (fleet.Task, error) {
+	if !f.Config.RequireVerifyCommands {
+		req.AllowUnverified = true
+	}
 	if req.Issue <= 0 || f.Accept == nil {
 		return f.Commander.Dispatch(ctx, actor, req)
 	}
@@ -185,6 +192,9 @@ func (f *FleetService) DispatchIssue(ctx context.Context, actor fleet.Actor, req
 	project, err := f.Store.GetProject(ctx, req.ProjectID)
 	if err != nil {
 		return fleet.Task{}, err
+	}
+	if (req.Shape == "" || req.Shape == fleet.ShapeShip) && !req.AllowUnverified && len(project.VerifyCommands) == 0 {
+		return fleet.Task{}, fmt.Errorf("%w: %s", fleet.ErrNoVerifyCommands, project.ID)
 	}
 	issue, err := f.issueFetcher().Fetch(ctx, project.RepoPath, req.Issue)
 	if err != nil {

@@ -184,6 +184,7 @@ func fleetErrorStatus(err error) (int, string) {
 	case errors.Is(err, fleet.ErrInvalidTransition), errors.Is(err, fleet.ErrConflict),
 		errors.Is(err, fleet.ErrProjectExists), errors.Is(err, fleet.ErrIssueBusy),
 		errors.Is(err, fleet.ErrIssueClosed), errors.Is(err, fleet.ErrNothingToApprove),
+		errors.Is(err, fleet.ErrNoVerifyCommands),
 		errors.Is(err, fleet.ErrNotFastForward):
 		return http.StatusConflict, "conflict"
 	case errors.Is(err, errTasksNoGitHubRepo):

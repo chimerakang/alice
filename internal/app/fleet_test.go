@@ -46,6 +46,10 @@ func newFleetTestService(t *testing.T, cfg FleetConfig) (*FleetService, *SQLiteS
 	}
 	prev := globalStorage
 	globalStorage = storage
+	if cfg.ReconcileIntervalMinutes == 0 {
+		// Reconciling asks GitHub through gh, which tests must not reach.
+		cfg.ReconcileIntervalMinutes = -1
+	}
 	svc, err := NewFleetService(cfg, fleetDatabase(), dbPath, "sonnet")
 	if err != nil {
 		t.Fatalf("NewFleetService: %v", err)
