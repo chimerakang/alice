@@ -86,6 +86,15 @@ type FleetConfig struct {
 	// finished outside the fleet leaves the inbox. Zero uses the fleet's
 	// default; a negative value turns it off.
 	ReconcileIntervalMinutes int `json:"reconcile_interval_minutes"`
+	// ResearchLabels and ResearchTitleMarkers mark an issue as research: one
+	// that asks for findings, not for a change to deliver. A ship task
+	// dispatched for such an issue becomes a scout task, and a milestone
+	// batch holds the issue back instead of dispatching it. Matching ignores
+	// case; a title matches when it contains a marker. Leaving a list out
+	// uses its default ("research" and "[Research]"); an empty list turns
+	// that half of the rule off.
+	ResearchLabels       []string `json:"research_labels"`
+	ResearchTitleMarkers []string `json:"research_title_markers"`
 	// OwnerUserID is the Telegram user the fleet reports to, and the only
 	// one who may approve, merge or wave a task through. Defaults to the
 	// first of allowed_user_ids.

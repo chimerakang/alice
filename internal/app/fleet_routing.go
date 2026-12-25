@@ -368,7 +368,8 @@ func fleetCommanderDispatch(ctx context.Context, svc *FleetService, actor fleet.
 	if err != nil {
 		return task, err
 	}
-	if choice != nil {
+	// A rerouted task may have dropped the model chosen for it.
+	if choice != nil && task.Model == choice.Model {
 		svc.recordEvent(ctx, task.ID, fleetEventModelSelected, choice)
 	}
 
