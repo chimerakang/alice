@@ -170,10 +170,29 @@ func (t *TelegramBot) fleetDispatchOne(ctx context.Context, key chatKey, userID 
 		Budget:    fleet.Limit{CostUSD: args.BudgetUSD},
 	})
 	if err != nil {
-		t.send(key, t.fleetMsg(key.chatID, "fleet_error", map[string]string{"{error}": err.Error()}))
+		t.send(key, t.fleetDispatchError(key, project, err))
 		return
 	}
 	t.fleetPostCard(ctx, key, task)
+}
+
+// fleetProjectsPath is the dashboard page where a project's verify commands
+// are set.
+const fleetProjectsPath = "/fleet/projects"
+
+// fleetDispatchError words a refused dispatch. A project with no verify
+// commands gets the reason and where to set them instead of the raw error.
+func (t *TelegramBot) fleetDispatchError(key chatKey, project fleet.Project, err error) string {
+	if !errors.Is(err, fleet.ErrNoVerifyCommands) {
+		return t.fleetMsg(key.chatID, "fleet_error", map[string]string{"{error}": err.Error()})
+	}
+	msg := t.fleetMsg(key.chatID, "fleet_no_verify_commands", map[string]string{"{project}": project.Name})
+	if t.fleet != nil {
+		if base := strings.TrimRight(strings.TrimSpace(t.fleet.Config.DashboardURL), "/"); base != "" {
+			msg += "\n" + t.fleetMsg(key.chatID, "fleet_no_verify_commands_link", map[string]string{"{url}": base + fleetProjectsPath})
+		}
+	}
+	return msg
 }
 
 // fleetPostCard answers with the task's card, or with a plain line if the

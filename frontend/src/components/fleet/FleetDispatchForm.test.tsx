@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
@@ -18,13 +18,27 @@ const api = vi.hoisted(() => ({
 
 vi.mock("@/lib/fleetApi", () => ({
   fleetApi: api,
-  FleetApiError: class extends Error {},
+  FleetApiError: class extends Error {
+    code = "";
+    constructor(message: string, code = "") {
+      super(message);
+      this.code = code;
+    }
+  },
   getApiToken: () => "",
   setApiToken: () => {},
 }));
 vi.mock("@/stores/fleetStore", () => ({ useFleetStore: () => () => {} }));
+vi.mock("react-router-dom", () => ({
+  Link: ({ to, children, ...rest }: { to: string; children: ReactNode }) => (
+    <a href={to} {...rest}>
+      {children}
+    </a>
+  ),
+}));
 
 import FleetDispatchForm from "./FleetDispatchForm";
+import { FleetApiError } from "@/lib/fleetApi";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -48,8 +62,8 @@ afterEach(() => {
   container.remove();
 });
 
-async function render(githubAvailable = true) {
-  const project = { id: "app", name: "App", github_available: githubAvailable } as FleetProject;
+async function render(githubAvailable = true, verify: string[] = ["go test ./..."]) {
+  const project = { id: "app", name: "App", github_available: githubAvailable, verify_commands: verify } as FleetProject;
   await act(async () => root.render(<FleetDispatchForm projects={[project]} onClose={() => {}} />));
 }
 
@@ -132,4 +146,35 @@ it("creates an epic without dispatching and selects it even if the refreshed lis
   const epic = container.querySelector<HTMLOptionElement>('option[value="62"]')!;
   expect(epic.textContent).toContain("fix it");
   expect(epic.selected).toBe(true);
+});
+
+describe("FleetDispatchForm without verify commands", () => {
+  const warning = () => container.querySelector('[data-testid="dispatch-no-verify"]');
+
+  it("warns for a ship task and links to project settings", async () => {
+    await render(false, []);
+    expect(warning()?.textContent).toContain("沒有設定驗收指令");
+    expect(warning()?.querySelector("a")?.getAttribute("href")).toBe("/fleet/projects");
+    // A scout is accepted by its report, so there is nothing to warn about.
+    const shape = [...container.querySelectorAll("select")].find((s) => s.querySelector('option[value="scout"]'))!;
+    await act(async () => {
+      shape.value = "scout";
+      shape.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(warning()).toBeNull();
+  });
+
+  it("stays quiet when the project has verify commands", async () => {
+    await render(false);
+    expect(warning()).toBeNull();
+  });
+
+  it("explains a refusal in words instead of the server's error", async () => {
+    const Refusal = FleetApiError as unknown as new (message: string, code: string) => Error;
+    api.dispatch.mockRejectedValue(new Refusal("fleet: project has no verify commands: app", "no_verify_commands"));
+    await render(false, []);
+    await submitGoal();
+    expect(container.textContent).toContain("沒有派工");
+    expect(container.textContent).not.toContain("fleet: project has no verify commands");
+  });
 });
