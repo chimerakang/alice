@@ -978,6 +978,7 @@
       "github_epic_label": "Epic",
       "github_epic_placeholder": "Pick an epic to add this issue to",
       "github_issue_created": "GitHub issue #{{number}} created.",
+      "rerouted_scout": "{{issues}} is marked as research, so a scout task was dispatched instead. It will not change any code. If it does call for a code change, remove the issue's research label or the [Research] marker in its title and dispatch again.",
       "github_epic_warning": "Warning: {{message}}",
       "github_kind_issue": "Ordinary issue (dispatched as a task)",
       "github_kind_epic": "Epic (planning container, no task)",
