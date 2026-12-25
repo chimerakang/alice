@@ -178,3 +178,31 @@ describe("FleetDispatchForm without verify commands", () => {
     expect(container.textContent).not.toContain("fleet: project has no verify commands");
   });
 });
+
+describe("FleetDispatchForm when a ship task becomes a scout", () => {
+  const note = () => container.querySelector('[data-testid="dispatch-rerouted"]');
+
+  async function renderWith(onClose: () => void) {
+    const project = { id: "app", name: "App", github_available: false, verify_commands: ["go test ./..."] } as FleetProject;
+    await act(async () => root.render(<FleetDispatchForm projects={[project]} onClose={onClose} />));
+  }
+
+  it("says so and stays open", async () => {
+    const onClose = vi.fn();
+    api.dispatch.mockResolvedValue({ id: "t1", shape: "scout", issue_number: 72 });
+    await renderWith(onClose);
+    await submitGoal();
+    expect(note()?.textContent).toContain("#72");
+    expect(note()?.textContent).toContain("已改派調查任務");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("closes as usual when the task is the ship task that was asked for", async () => {
+    const onClose = vi.fn();
+    api.dispatch.mockResolvedValue({ id: "t1", shape: "ship", issue_number: 72 });
+    await renderWith(onClose);
+    await submitGoal();
+    expect(note()).toBeNull();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});

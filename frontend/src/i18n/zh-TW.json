@@ -978,6 +978,7 @@
       "github_epic_label": "Epic",
       "github_epic_placeholder": "選擇要掛入的 epic",
       "github_issue_created": "已建立 GitHub issue #{{number}}。",
+      "rerouted_scout": "{{issues}} 標示為研究類，已改派調查任務，不會產生程式變更。若其實要交付程式，請移除 issue 的 research 標籤或標題中的 [Research] 後再派一次。",
       "github_epic_warning": "警告：{{message}}",
       "github_kind_issue": "一般 issue（建立後派工）",
       "github_kind_epic": "Epic（規劃用容器，不派工）",

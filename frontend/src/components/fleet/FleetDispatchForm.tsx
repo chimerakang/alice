@@ -53,7 +53,7 @@ export default function FleetDispatchForm({ projects, defaultProject = "", onClo
   const [loadedIssues, setLoadedIssues] = useState<IssueList | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [results, setResults] = useState<{ ok: number; failed: string[]; issueNumber?: number; warning?: string } | null>(null);
+  const [results, setResults] = useState<{ ok: number; failed: string[]; rerouted: string[]; issueNumber?: number; warning?: string } | null>(null);
   const [needToken, setNeedToken] = useState(false);
   const [token, setToken] = useState(getApiToken());
 
@@ -173,6 +173,8 @@ export default function FleetDispatchForm({ projects, defaultProject = "", onClo
     setResults(null);
     let ok = 0;
     const failed: string[] = [];
+    // Issues asked for as ship tasks that the server queued as scouts.
+    const rerouted: string[] = [];
     let issueNumber: number | undefined;
     let warning: string | undefined;
     // One at a time: a refusal for one task must not hide the others, and
@@ -182,6 +184,9 @@ export default function FleetDispatchForm({ projects, defaultProject = "", onClo
         const task = await fleetApi.dispatch(req);
         putTask(task);
         ok++;
+        if ((req.shape ?? "ship") === "ship" && task.shape === "scout") {
+          rerouted.push(task.issue_number ? `#${task.issue_number}` : task.id);
+        }
         if (task.issue_url && task.issue_number) issueNumber = task.issue_number;
         if (task.warning) warning = task.warning;
       } catch (err) {
@@ -197,12 +202,13 @@ export default function FleetDispatchForm({ projects, defaultProject = "", onClo
       }
     }
     setBusy(false);
-    setResults({ ok, failed, issueNumber, warning });
+    setResults({ ok, failed, rerouted, issueNumber, warning });
     if (failed.length === 0) {
       setGoal("");
       setBatch("");
       setPicked([]);
-      if (mode !== "issues") onClose();
+      // Stay open when something was rerouted, so the note is seen.
+      if (mode !== "issues" && rerouted.length === 0) onClose();
     }
   }
 
@@ -434,6 +440,11 @@ export default function FleetDispatchForm({ projects, defaultProject = "", onClo
       {results && (
         <div className="text-xs space-y-1">
           {results.ok > 0 && <p className="text-success">{t("fleet.dispatch.done", { count: results.ok })}</p>}
+          {results.rerouted.length > 0 && (
+            <p className="text-warning break-words" data-testid="dispatch-rerouted">
+              {t("fleet.dispatch.rerouted_scout", { issues: results.rerouted.join(", ") })}
+            </p>
+          )}
           {results.issueNumber != null && (
             <p className="text-success">{t("fleet.dispatch.github_issue_created", { number: results.issueNumber })}</p>
           )}
