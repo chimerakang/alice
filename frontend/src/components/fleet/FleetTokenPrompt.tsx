@@ -8,7 +8,7 @@ import { useFleetAuthStore } from "@/stores/fleetAuthStore";
  * browser has none or a wrong one, rather than after the owner has already
  * pressed a button and confirmed. Shows nothing otherwise.
  */
-export default function FleetTokenPrompt() {
+export default function FleetTokenPrompt({ className = "" }: { className?: string }) {
   const { t } = useTranslation();
   const { auth, checking, check, save } = useFleetAuthStore();
   const [token, setToken] = useState("");
@@ -21,7 +21,7 @@ export default function FleetTokenPrompt() {
 
   return (
     <form
-      className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/40 bg-warning/5 px-4 py-3"
+      className={`flex flex-wrap items-center gap-2 rounded-lg border border-warning/40 bg-warning/5 px-4 py-3 ${className}`}
       data-testid="fleet-token-prompt"
       onSubmit={(e) => {
         e.preventDefault();

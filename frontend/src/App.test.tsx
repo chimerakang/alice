@@ -5,6 +5,7 @@ import App from "./App";
 
 vi.mock("react-router-dom", () => ({
   BrowserRouter: ({ children }: { children: ReactNode }) => <>{children}</>,
+  useLocation: () => ({ pathname: "/fleet/inbox" }),
   Routes: ({ children }: { children: ReactNode }) => <>{children}</>,
   Route: ({ path, element }: { path: string; element: ReactNode }) => (
     <div data-testid={`route:${path}`}>{element}</div>

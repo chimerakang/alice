@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { Inbox } from "lucide-react";
 import StatusBadge from "@/components/StatusBadge";
 import FleetActions from "@/components/fleet/FleetActions";
-import FleetTokenPrompt from "@/components/fleet/FleetTokenPrompt";
 import FleetUnavailable from "@/components/fleet/FleetUnavailable";
 import { fleetApi } from "@/lib/fleetApi";
 import { inboxContext, type InboxContextState } from "@/lib/fleetInbox";
@@ -152,7 +151,6 @@ export default function FleetInbox() {
         <h1 className="text-2xl font-bold text-white">{t("fleet.inbox.title")}</h1>
         <p className="text-sm text-gray-500">{t("fleet.inbox.subtitle")}</p>
       </div>
-      <FleetTokenPrompt />
 
       {waiting.length === 0 && (
         <div className="rounded-lg border border-gray-800 p-10 text-center text-sm text-gray-400">

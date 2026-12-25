@@ -12,7 +12,6 @@ import FleetDecisionContext from "@/components/fleet/FleetDecisionContext";
 import FleetDeliverySummary from "@/components/fleet/FleetDeliverySummary";
 import FleetAcceptancePanel from "@/components/fleet/FleetAcceptancePanel";
 import FleetActions from "@/components/fleet/FleetActions";
-import FleetTokenPrompt from "@/components/fleet/FleetTokenPrompt";
 import FleetUnavailable from "@/components/fleet/FleetUnavailable";
 import LivenessDot from "@/components/fleet/LivenessDot";
 import { fleetApi } from "@/lib/fleetApi";
@@ -201,7 +200,6 @@ export default function FleetTaskPage() {
 
   return (
     <div className="space-y-5" data-testid="fleet-task">
-      <FleetTokenPrompt />
       <Link to="/fleet" className="inline-flex items-center gap-1 text-sm text-gray-400 hover:text-gray-200">
         <ArrowLeft className="w-4 h-4" />
         {t("fleet.task.back")}
