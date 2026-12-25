@@ -4,7 +4,6 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Inbox, Plus } from "lucide-react";
 import FleetTaskCard from "@/components/fleet/FleetTaskCard";
-import FleetTokenPrompt from "@/components/fleet/FleetTokenPrompt";
 import FleetUnavailable from "@/components/fleet/FleetUnavailable";
 import FleetDispatchForm from "@/components/fleet/FleetDispatchForm";
 import { useFleet } from "@/hooks/useFleet";
@@ -51,7 +50,6 @@ export default function Fleet() {
 
   return (
     <div className="space-y-5">
-      <FleetTokenPrompt />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-white">{t("fleet.board.title")}</h1>

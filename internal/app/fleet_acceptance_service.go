@@ -507,47 +507,75 @@ func (f *FleetService) noChanges(ctx context.Context, task fleet.Task) bool {
 	return !ok && len(d.Untracked) == 0 && strings.TrimSpace(d.Patch) == ""
 }
 
-// fleetNoChangesTTL is how long a list keeps what it learned about a branch.
+// fleetNoChangesTTL is how long a list trusts what it learned about a branch
+// before reading it again.
 const fleetNoChangesTTL = 30 * time.Second
 
 type fleetNoChangesEntry struct {
-	stamp   time.Time // the task's updated_at when it was read
-	read    time.Time
-	nothing bool
+	stamp      time.Time // the task's updated_at when it was read
+	read       time.Time
+	nothing    bool
+	refreshing bool
 }
 
-// noChangesRemembered is noChanges, read from git at most once per
-// fleetNoChangesTTL for a task that has not changed since.
+// noChangesRemembered is noChanges for a list of tasks. A list must not wait
+// on git: on a busy host each of the several commands behind one answer can
+// take seconds. So only the first question about a task, or the first since
+// the task changed, waits. After that the last answer is given at once, and
+// one older than fleetNoChangesTTL is read again in the background for the
+// next list. A task waiting for review has no agent running in its
+// checkout, so the answer rarely moves; and it only decides which buttons a
+// list shows, since every command checks afresh.
 func (f *FleetService) noChangesRemembered(ctx context.Context, task fleet.Task) bool {
 	return f.rememberNoChanges(ctx, task, f.noChanges)
 }
 
 func (f *FleetService) rememberNoChanges(ctx context.Context, task fleet.Task, read func(context.Context, fleet.Task) bool) bool {
-	now := time.Now()
 	f.noChangesMu.Lock()
-	if e, ok := f.noChangesSeen[task.ID]; ok && e.stamp.Equal(task.UpdatedAt) && now.Sub(e.read) < fleetNoChangesTTL {
+	e, known := f.noChangesSeen[task.ID]
+	if known && e.stamp.Equal(task.UpdatedAt) {
+		if time.Since(e.read) >= fleetNoChangesTTL && !e.refreshing {
+			e.refreshing = true
+			f.noChangesSeen[task.ID] = e
+			f.noChangesReads.Add(1)
+			go func() {
+				defer f.noChangesReads.Done()
+				bg, cancel := context.WithTimeout(context.Background(), fleetWebTimeout)
+				defer cancel()
+				f.storeNoChanges(task, read(bg, task), bg.Err() == nil)
+			}()
+		}
 		f.noChangesMu.Unlock()
 		return e.nothing
 	}
 	f.noChangesMu.Unlock()
 
 	nothing := read(ctx, task)
-	if ctx.Err() != nil {
-		// A cancelled read says nothing about the branch.
-		return nothing
-	}
+	// A read cut short says nothing about the branch.
+	f.storeNoChanges(task, nothing, ctx.Err() == nil)
+	return nothing
+}
+
+// storeNoChanges keeps an answer, unless the read behind it was cut short
+// or a newer state of the task has been recorded meanwhile.
+func (f *FleetService) storeNoChanges(task fleet.Task, nothing, complete bool) {
 	f.noChangesMu.Lock()
 	defer f.noChangesMu.Unlock()
+	e, known := f.noChangesSeen[task.ID]
+	if known && e.stamp.After(task.UpdatedAt) {
+		return
+	}
+	if !complete {
+		if known && e.stamp.Equal(task.UpdatedAt) {
+			e.refreshing = false
+			f.noChangesSeen[task.ID] = e
+		}
+		return
+	}
 	if f.noChangesSeen == nil {
 		f.noChangesSeen = map[string]fleetNoChangesEntry{}
 	}
-	for id, e := range f.noChangesSeen {
-		if now.Sub(e.read) >= fleetNoChangesTTL {
-			delete(f.noChangesSeen, id)
-		}
-	}
-	f.noChangesSeen[task.ID] = fleetNoChangesEntry{stamp: task.UpdatedAt, read: now, nothing: nothing}
-	return nothing
+	f.noChangesSeen[task.ID] = fleetNoChangesEntry{stamp: task.UpdatedAt, read: time.Now(), nothing: nothing}
 }
 
 // Pass sends a blocked task to review without its automatic verification.

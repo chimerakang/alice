@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import { clsx } from "clsx";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, CheckCircle2, FolderGit2, Plus, XCircle } from "lucide-react";
-import FleetTokenPrompt from "@/components/fleet/FleetTokenPrompt";
 import FleetUnavailable from "@/components/fleet/FleetUnavailable";
 import { FleetApiError, fleetApi, getApiToken, setApiToken } from "@/lib/fleetApi";
 import { formatDuration } from "@/lib/fleet";
@@ -275,7 +274,6 @@ export default function FleetProjects() {
 
   return (
     <div className="space-y-5" data-testid="fleet-projects">
-      <FleetTokenPrompt />
       <div>
         <h1 className="text-2xl font-bold text-white">{t("fleet.projects.title")}</h1>
         <p className="text-sm text-gray-500">{t("fleet.projects.subtitle")}</p>

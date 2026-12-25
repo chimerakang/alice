@@ -202,6 +202,9 @@ type FleetService struct {
 	// noChangesSeen is what task lists recently learned about each branch.
 	noChangesMu   sync.Mutex
 	noChangesSeen map[string]fleetNoChangesEntry
+	// noChangesReads counts the background reads behind noChangesSeen. It
+	// is apart from wg: a request may start one while the fleet stops.
+	noChangesReads sync.WaitGroup
 }
 
 // globalFleet is the running fleet, or nil when the fleet is disabled.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,11 +13,11 @@ import (
 )
 
 // A task list asks git about every task waiting for review each time it
-// loads; the answer is reused while the task has not changed.
+// loads. Only the first question about a task waits for git.
 func TestFleetListRemembersWhetherBranchHasChanges(t *testing.T) {
 	svc := &FleetService{}
-	reads := 0
-	read := func(context.Context, fleet.Task) bool { reads++; return true }
+	var reads atomic.Int32
+	read := func(context.Context, fleet.Task) bool { reads.Add(1); return true }
 	task := fleet.Task{ID: "t1", UpdatedAt: time.Unix(100, 0)}
 
 	for i := 0; i < 3; i++ {
@@ -24,26 +25,61 @@ func TestFleetListRemembersWhetherBranchHasChanges(t *testing.T) {
 			t.Fatalf("read %d: want the remembered answer true", i)
 		}
 	}
-	if reads != 1 {
-		t.Fatalf("git was asked %d times for an unchanged task, want 1", reads)
+	if got := reads.Load(); got != 1 {
+		t.Fatalf("git was asked %d times for an unchanged task, want 1", got)
 	}
 
-	// The task moved on: what was learned about it no longer holds.
+	// The task moved on: what was learned about it no longer holds, and
+	// the list waits for the new answer.
 	task.UpdatedAt = time.Unix(200, 0)
 	svc.rememberNoChanges(context.Background(), task, read)
-	if reads != 2 {
-		t.Fatalf("git was asked %d times after the task changed, want 2", reads)
+	if got := reads.Load(); got != 2 {
+		t.Fatalf("git was asked %d times after the task changed, want 2", got)
 	}
+}
 
-	// An answer past its time is read again.
+// An answer past its time is still given at once; git is asked again in the
+// background, once, and the next list gets what it found.
+func TestFleetListRefreshesAnOldAnswerWithoutWaiting(t *testing.T) {
+	svc := &FleetService{}
+	task := fleet.Task{ID: "t1", UpdatedAt: time.Unix(100, 0)}
+	svc.rememberNoChanges(context.Background(), task, func(context.Context, fleet.Task) bool { return true })
+
 	svc.noChangesMu.Lock()
 	e := svc.noChangesSeen[task.ID]
 	e.read = time.Now().Add(-2 * fleetNoChangesTTL)
 	svc.noChangesSeen[task.ID] = e
 	svc.noChangesMu.Unlock()
-	svc.rememberNoChanges(context.Background(), task, read)
-	if reads != 3 {
-		t.Fatalf("git was asked %d times after the answer expired, want 3", reads)
+
+	release := make(chan struct{})
+	var reads atomic.Int32
+	slow := func(context.Context, fleet.Task) bool { reads.Add(1); <-release; return false }
+
+	done := make(chan bool, 2)
+	go func() {
+		done <- svc.rememberNoChanges(context.Background(), task, slow)
+		done <- svc.rememberNoChanges(context.Background(), task, slow)
+	}()
+	for i := 0; i < 2; i++ {
+		select {
+		case got := <-done:
+			if !got {
+				t.Fatal("want the last known answer while git is being asked again")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the list waited for git although it had an answer")
+		}
+	}
+	close(release)
+	svc.noChangesReads.Wait()
+	if got := reads.Load(); got != 1 {
+		t.Fatalf("git was asked %d times in the background, want 1", got)
+	}
+	if svc.rememberNoChanges(context.Background(), task, slow) {
+		t.Fatal("the next list did not get the refreshed answer")
+	}
+	if got := reads.Load(); got != 1 {
+		t.Fatalf("a fresh answer was read again: %d reads", got)
 	}
 }
 
