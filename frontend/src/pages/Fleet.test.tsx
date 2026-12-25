@@ -35,7 +35,9 @@ vi.mock("@/stores/fleetStore", () => ({
 }));
 
 import Fleet from "./Fleet";
-import FleetInbox from "./FleetInbox";
+import FleetInbox, { InboxContext } from "./FleetInbox";
+import { TimelineNotice } from "./FleetTask";
+import { inboxContext } from "@/lib/fleetInbox";
 import FleetProjects from "./FleetProjects";
 import { projectRequest } from "@/lib/fleetForms";
 
@@ -210,6 +212,56 @@ describe("Fleet inbox", () => {
   it("says so when nothing is waiting", () => {
     state.current = loadedState([task({ status: "running" })]);
     expect(renderToStaticMarkup(<FleetInbox />)).toContain("沒有等你處理的任務");
+  });
+});
+
+describe("Fleet inbox card context", () => {
+  const check = (over: Record<string, unknown>) =>
+    ({ id: 1, task_id: "a", attempt: 1, step_index: 0, name: "", command: "go test ./...", passed: true, exit_code: 0,
+       output_tail: "", duration_ms: 0, timed_out: false, error: "", created_at: null, ...over }) as never;
+
+  it("tells loading, failing and having nothing to show apart", () => {
+    const loading = renderToStaticMarkup(<InboxContext state={{ phase: "loading" }} />);
+    expect(loading).toContain("inbox-context-loading");
+
+    const failed = renderToStaticMarkup(<InboxContext state={{ phase: "failed", error: "HTTP 502" }} onRetry={() => {}} />);
+    expect(failed).toContain("inbox-context-failed");
+    expect(failed).toContain("HTTP 502");
+    expect(failed).toContain(i18n.t("fleet.inbox.context_retry"));
+    expect(failed).not.toContain("inbox-context-loading");
+
+    const empty = renderToStaticMarkup(<InboxContext state={inboxContext("", [])} />);
+    expect(empty).toContain(i18n.t("fleet.inbox.context_empty"));
+    expect(empty).not.toContain("inbox-context-loading");
+  });
+
+  it("shows what the agent said and only the latest round's failing checks", () => {
+    const state = inboxContext("  要用哪個資料庫？ ", [
+      check({ id: 1, attempt: 1, passed: false, command: "old failure", exit_code: 2 }),
+      check({ id: 2, attempt: 2, passed: true, command: "go build ./..." }),
+      check({ id: 3, attempt: 2, passed: false, command: "go test ./...", exit_code: 1, output_tail: "FAIL TestLogin" }),
+    ]);
+    const html = renderToStaticMarkup(<InboxContext state={state} />);
+    expect(html).toContain("要用哪個資料庫？");
+    expect(html).toContain("FAIL TestLogin");
+    expect(html).not.toContain("old failure");
+    expect(html).not.toContain(i18n.t("fleet.inbox.context_empty"));
+  });
+});
+
+describe("Fleet task timeline", () => {
+  it("does not say the agent never started before the events are read", () => {
+    const loading = renderToStaticMarkup(<TimelineNotice read={{ phase: "loading" }} runs={0} />);
+    expect(loading).toContain("timeline-loading");
+    expect(loading).not.toContain(i18n.t("fleet.task.no_runs"));
+
+    const failed = renderToStaticMarkup(<TimelineNotice read={{ phase: "failed", error: "network" }} runs={0} />);
+    expect(failed).toContain("timeline-failed");
+    expect(failed).toContain("network");
+    expect(failed).not.toContain(i18n.t("fleet.task.no_runs"));
+
+    expect(renderToStaticMarkup(<TimelineNotice read={{ phase: "ready" }} runs={0} />)).toContain(i18n.t("fleet.task.no_runs"));
+    expect(renderToStaticMarkup(<TimelineNotice read={{ phase: "ready" }} runs={2} />)).toBe("");
   });
 });
 

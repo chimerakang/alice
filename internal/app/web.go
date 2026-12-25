@@ -1045,9 +1045,17 @@ func (wi *WebInterface) handleRuntimeEvents(w http.ResponseWriter, r *http.Reque
 
 // handleUnifiedTasks returns task-centric execution graphs from the transitional
 // #114 schema: tasks -> sub_tasks -> tool_events/artifacts/reviews.
+// unifiedTasksTimeout is how long the task list may take to answer.
+const unifiedTasksTimeout = 60 * time.Second
+
 func (wi *WebInterface) handleUnifiedTasks(w http.ResponseWriter, r *http.Request) {
 	wi.handleWithRecovery(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		// Each task brings its sub-tasks and reviews, so a page is many
+		// queries and a large body. On a busy host that outlasts the
+		// server's write timeout, which closes the connection with no
+		// reply at all: the dashboard's proxy reports that as a 502.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(unifiedTasksTimeout))
 
 		if globalStorage == nil {
 			w.WriteHeader(http.StatusServiceUnavailable)

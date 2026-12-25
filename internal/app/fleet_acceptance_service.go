@@ -507,6 +507,49 @@ func (f *FleetService) noChanges(ctx context.Context, task fleet.Task) bool {
 	return !ok && len(d.Untracked) == 0 && strings.TrimSpace(d.Patch) == ""
 }
 
+// fleetNoChangesTTL is how long a list keeps what it learned about a branch.
+const fleetNoChangesTTL = 30 * time.Second
+
+type fleetNoChangesEntry struct {
+	stamp   time.Time // the task's updated_at when it was read
+	read    time.Time
+	nothing bool
+}
+
+// noChangesRemembered is noChanges, read from git at most once per
+// fleetNoChangesTTL for a task that has not changed since.
+func (f *FleetService) noChangesRemembered(ctx context.Context, task fleet.Task) bool {
+	return f.rememberNoChanges(ctx, task, f.noChanges)
+}
+
+func (f *FleetService) rememberNoChanges(ctx context.Context, task fleet.Task, read func(context.Context, fleet.Task) bool) bool {
+	now := time.Now()
+	f.noChangesMu.Lock()
+	if e, ok := f.noChangesSeen[task.ID]; ok && e.stamp.Equal(task.UpdatedAt) && now.Sub(e.read) < fleetNoChangesTTL {
+		f.noChangesMu.Unlock()
+		return e.nothing
+	}
+	f.noChangesMu.Unlock()
+
+	nothing := read(ctx, task)
+	if ctx.Err() != nil {
+		// A cancelled read says nothing about the branch.
+		return nothing
+	}
+	f.noChangesMu.Lock()
+	defer f.noChangesMu.Unlock()
+	if f.noChangesSeen == nil {
+		f.noChangesSeen = map[string]fleetNoChangesEntry{}
+	}
+	for id, e := range f.noChangesSeen {
+		if now.Sub(e.read) >= fleetNoChangesTTL {
+			delete(f.noChangesSeen, id)
+		}
+	}
+	f.noChangesSeen[task.ID] = fleetNoChangesEntry{stamp: task.UpdatedAt, read: now, nothing: nothing}
+	return nothing
+}
+
 // Pass sends a blocked task to review without its automatic verification.
 // It approves no item. A task that changed nothing has nothing to deliver, so
 // it goes straight to review rather than into a delivery that refuses it.

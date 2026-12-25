@@ -943,7 +943,10 @@
     "token": {
       "placeholder": "API token",
       "save": "儲存 token",
-      "hint": "這台 Alice 設定了 web_api_token，指令需要它。Token 只存在這個瀏覽器。儲存後請再按一次原本的按鈕。"
+      "hint": "這台 Alice 設定了 web_api_token，指令需要它。Token 只存在這個瀏覽器。儲存後請再按一次原本的按鈕。",
+      "needed": "這台 Alice 設定了 web_api_token，這一頁的按鈕需要它才能生效。請先輸入，Token 只存在這個瀏覽器。",
+      "wrong": "這個瀏覽器存的 token 不正確，這一頁的按鈕會被拒絕。請重新輸入。",
+      "checking": "確認中…"
     },
     "dispatch": {
       "title": "派工",
@@ -1009,7 +1012,12 @@
     "model_choice": {
       "manual": "由你指定",
       "commander": "由指揮層選擇：{{tier}}，{{reason}}",
-      "tier": { "fast": "fast", "smart": "smart", "deep": "deep", "flagship": "flagship" },
+      "tier": {
+        "fast": "fast",
+        "smart": "smart",
+        "deep": "deep",
+        "flagship": "flagship"
+      },
       "reason": {
         "label": "issue 標籤 {{detail}}",
         "complexity": "任務文字符合 {{detail}}",
@@ -1092,14 +1100,18 @@
       "open_project_settings": "前往專案管理設定",
       "attempt": "第 {{n}} 輪",
       "exit_code": "結束碼 {{code}}",
-      "timed_out": "逾時"
+      "timed_out": "逾時",
+      "events_failed": "無法載入事件：{{error}}"
     },
     "inbox": {
       "title": "決策收件匣",
       "subtitle": "所有等你處理的任務，附上判斷所需的情境，可直接在這裡決定。",
       "empty": "沒有等你處理的任務。",
       "waiting": "已等待 {{time}}",
-      "open": "詳情"
+      "open": "詳情",
+      "context_failed": "無法載入這個任務的內容：{{error}}",
+      "context_retry": "再試一次",
+      "context_empty": "Agent 沒有留下訊息。"
     },
     "projects": {
       "title": "專案管理",

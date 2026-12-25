@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,6 +74,7 @@ func (wi *WebInterface) registerFleetRoutes(mux *http.ServeMux) {
 	command("POST /api/fleet/projects", wi.fleetRegisterProject)
 	command("PUT /api/fleet/projects/{id}", wi.fleetUpdateProject)
 	command("POST /api/fleet/tasks", wi.fleetDispatchTask)
+	mux.HandleFunc("GET /api/fleet/auth", wi.fleetAuthStatus)
 	command("POST /api/fleet/epics", wi.fleetCreateEpic)
 	command("POST /api/fleet/tasks/{id}/{action}", wi.fleetTaskAction)
 	command("POST /api/fleet/tasks/{id}/acceptance/{op}", wi.fleetAcceptanceOp)
@@ -117,6 +119,19 @@ func (wi *WebInterface) fleetHandlerWithin(isCommand bool, timeout time.Duration
 		}
 		writeFleetJSON(w, http.StatusOK, msg)
 	})
+}
+
+// fleetAuthStatus says whether commands need an API token and whether the
+// one sent is right, so a page can ask for it before the owner acts rather
+// than after a command is refused. It reveals nothing a refused command
+// would not.
+func (wi *WebInterface) fleetAuthStatus(w http.ResponseWriter, r *http.Request) {
+	required := wi.apiToken != ""
+	sent := r.Header.Get("Authorization")
+	valid := !required || subtle.ConstantTimeCompare([]byte(sent), []byte("Bearer "+wi.apiToken)) == 1
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]bool{"token_required": required, "token_valid": valid})
 }
 
 // fleetService returns the running fleet, or nil when it is disabled.
@@ -457,7 +472,7 @@ func (wi *WebInterface) fleetListTasks(ctx context.Context, svc *FleetService, r
 		entry := fleetTaskProto(t, names[t.ProjectID])
 		entry.StartupRecovered, entry.StartupResumeCapped = fleetStartupResumeState(ctx, svc.Store, t)
 		fleetAnnotateModel(ctx, svc, entry, t)
-		fleetActionsProto(entry, svc.TaskActions(ctx, t))
+		fleetActionsProto(entry, svc.TaskActionsForList(ctx, t))
 		out.Tasks = append(out.Tasks, entry)
 	}
 	return out, nil
