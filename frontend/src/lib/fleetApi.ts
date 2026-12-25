@@ -120,7 +120,15 @@ export interface FleetBackendQuota {
   resets_at?: string;
 }
 
+/** Whether commands need an API token, and whether the stored one is right. */
+export interface FleetAuthStatus {
+  token_required: boolean;
+  token_valid: boolean;
+}
+
 export const fleetApi = {
+  /** Sent with the stored token, so the answer is about this browser. */
+  getAuthStatus: () => request<FleetAuthStatus>("GET", "/api/fleet/auth", undefined, true),
   getDigest: () => request<FleetDigest>("GET", "/api/fleet/digest"),
 
   listProjects: async () =>

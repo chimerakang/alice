@@ -943,7 +943,10 @@
     "token": {
       "placeholder": "API token",
       "save": "Save token",
-      "hint": "This Alice has a web_api_token set, and commands need it. The token is kept in this browser only. After saving, press the button again."
+      "hint": "This Alice has a web_api_token set, and commands need it. The token is kept in this browser only. After saving, press the button again.",
+      "needed": "This Alice has a web_api_token set, and the buttons on this page need it. Enter it first. The token is kept in this browser only.",
+      "wrong": "The token saved in this browser is wrong, so the buttons on this page will be refused. Enter it again.",
+      "checking": "Checking…"
     },
     "dispatch": {
       "title": "Dispatch tasks",
@@ -1010,7 +1013,12 @@
     "model_choice": {
       "manual": "Chosen by you",
       "commander": "Chosen by the commander: {{tier}} — {{reason}}",
-      "tier": { "fast": "fast", "smart": "smart", "deep": "deep", "flagship": "flagship" },
+      "tier": {
+        "fast": "fast",
+        "smart": "smart",
+        "deep": "deep",
+        "flagship": "flagship"
+      },
       "reason": {
         "label": "issue label {{detail}}",
         "complexity": "task text matched {{detail}}",
@@ -1093,14 +1101,18 @@
       "open_project_settings": "Set them in project settings",
       "attempt": "round {{n}}",
       "exit_code": "exit {{code}}",
-      "timed_out": "timed out"
+      "timed_out": "timed out",
+      "events_failed": "Could not load the events: {{error}}"
     },
     "inbox": {
       "title": "Decision inbox",
       "subtitle": "Everything waiting on you, with what you need to decide, right here.",
       "empty": "Nothing is waiting on you.",
       "waiting": "waiting {{time}}",
-      "open": "Details"
+      "open": "Details",
+      "context_failed": "Could not load this task's details: {{error}}",
+      "context_retry": "Try again",
+      "context_empty": "The agent left no message."
     },
     "projects": {
       "title": "Projects",

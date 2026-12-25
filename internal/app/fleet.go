@@ -198,6 +198,10 @@ type FleetService struct {
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+
+	// noChangesSeen is what task lists recently learned about each branch.
+	noChangesMu   sync.Mutex
+	noChangesSeen map[string]fleetNoChangesEntry
 }
 
 // globalFleet is the running fleet, or nil when the fleet is disabled.

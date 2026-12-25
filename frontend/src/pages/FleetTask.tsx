@@ -12,6 +12,7 @@ import FleetDecisionContext from "@/components/fleet/FleetDecisionContext";
 import FleetDeliverySummary from "@/components/fleet/FleetDeliverySummary";
 import FleetAcceptancePanel from "@/components/fleet/FleetAcceptancePanel";
 import FleetActions from "@/components/fleet/FleetActions";
+import FleetTokenPrompt from "@/components/fleet/FleetTokenPrompt";
 import FleetUnavailable from "@/components/fleet/FleetUnavailable";
 import LivenessDot from "@/components/fleet/LivenessDot";
 import { fleetApi } from "@/lib/fleetApi";
@@ -41,6 +42,29 @@ function when(ts: string | null): string {
 }
 
 /** One task: its history as it happens, its changes, its checks, its commands. */
+/** How far reading the task's events has got. */
+export type EventsRead = { phase: "loading" } | { phase: "ready" } | { phase: "failed"; error: string };
+
+/**
+ * What the timeline says when it has no runs to show. "The agent has not
+ * started" is only true once the events have been read and there are none.
+ */
+export function TimelineNotice({ read, runs }: { read: EventsRead; runs: number }) {
+  const { t } = useTranslation();
+  if (runs > 0) return null;
+  if (read.phase === "loading") {
+    return <p className="text-sm text-gray-500" data-testid="timeline-loading">{t("common.loading")}</p>;
+  }
+  if (read.phase === "failed") {
+    return (
+      <p className="text-sm text-error break-words" data-testid="timeline-failed">
+        {t("fleet.task.events_failed", { error: read.error })}
+      </p>
+    );
+  }
+  return <p className="text-sm text-gray-500">{t("fleet.task.no_runs")}</p>;
+}
+
 export default function FleetTaskPage() {
   const { t } = useTranslation();
   const { id = "" } = useParams();
@@ -53,6 +77,9 @@ export default function FleetTaskPage() {
   const [checks, setChecks] = useState<FleetVerification[]>([]);
   const [deliveryRead, setDeliveryRead] = useState<{ key: string; result: FleetDelivery | null } | null>(null);
   const [missing, setMissing] = useState(false);
+  // Whether the task's events have been read at all. Until they have, an
+  // empty timeline means "not known yet", not "the agent never ran".
+  const [eventsRead, setEventsRead] = useState<EventsRead>({ phase: "loading" });
   const cursor = useRef(0);
   const loading = useRef(false);
 
@@ -68,8 +95,12 @@ export default function FleetTaskPage() {
         if (got.events?.length) setEvents((cur) => [...cur, ...got.events]);
         if (!got.has_more) break;
       }
-    } catch {
-      // Keep what is shown; the next pull tries again.
+      setEventsRead({ phase: "ready" });
+    } catch (err) {
+      // Keep what is shown; the next pull tries again. If nothing has been
+      // read yet, say so rather than showing an empty timeline.
+      const message = err instanceof Error ? err.message : String(err);
+      setEventsRead((cur) => (cur.phase === "ready" ? cur : { phase: "failed", error: message }));
     } finally {
       loading.current = false;
     }
@@ -89,6 +120,7 @@ export default function FleetTaskPage() {
   useEffect(() => {
     cursor.current = 0;
     setEvents([]);
+    setEventsRead({ phase: "loading" });
     setDiff(null);
     setChecks([]);
     setDeliveryRead(null);
@@ -169,6 +201,7 @@ export default function FleetTaskPage() {
 
   return (
     <div className="space-y-5" data-testid="fleet-task">
+      <FleetTokenPrompt />
       <Link to="/fleet" className="inline-flex items-center gap-1 text-sm text-gray-400 hover:text-gray-200">
         <ArrowLeft className="w-4 h-4" />
         {t("fleet.task.back")}
@@ -264,7 +297,7 @@ export default function FleetTaskPage() {
       <CollapsiblePanel title={t("fleet.task.timeline")} badge={runs.length} defaultOpen>
         <div className="p-4 space-y-4">
           {tools.length > 0 && <ToolCallGantt tools={tools} />}
-          {runs.length === 0 && <p className="text-sm text-gray-500">{t("fleet.task.no_runs")}</p>}
+          <TimelineNotice read={eventsRead} runs={runs.length} />
           <div>
             {runs.map((run) => (
               <TimelineEntry key={run.id} decision={run} />
