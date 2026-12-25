@@ -70,6 +70,47 @@ func decideIssueQualityGate(issue *ghissue.IssueContext, forceRestart bool) issu
 	return issueQualityGateDecision{Action: issueQualityGateAllow, Reason: "gate_passed"}
 }
 
+// issueGateReasonResearch is the gate's reason for an issue that asks for
+// findings rather than a deliverable.
+const issueGateReasonResearch = "research_issue"
+
+var (
+	defaultResearchLabels       = []string{"research"}
+	defaultResearchTitleMarkers = []string{"[research]"}
+)
+
+// researchIssueMatch reports what marks the issue as research, such as
+// `label "research"` or `title "[Research]"`, or "" when nothing does.
+func (c FleetConfig) researchIssueMatch(issue *ghissue.IssueContext) string {
+	if issue == nil {
+		return ""
+	}
+	labels, markers := c.ResearchLabels, c.ResearchTitleMarkers
+	if labels == nil {
+		labels = defaultResearchLabels
+	}
+	if markers == nil {
+		markers = defaultResearchTitleMarkers
+	}
+	for _, want := range labels {
+		if want = strings.TrimSpace(want); want == "" {
+			continue
+		}
+		for _, have := range issue.Labels {
+			if strings.EqualFold(strings.TrimSpace(have), want) {
+				return fmt.Sprintf("label %q", strings.TrimSpace(have))
+			}
+		}
+	}
+	title := strings.ToLower(issue.Title)
+	for _, marker := range markers {
+		if marker = strings.TrimSpace(marker); marker != "" && strings.Contains(title, strings.ToLower(marker)) {
+			return fmt.Sprintf("title %q", marker)
+		}
+	}
+	return ""
+}
+
 func issueNeedsAcceptanceClarification(issue *ghissue.IssueContext) bool {
 	if issue == nil {
 		return false

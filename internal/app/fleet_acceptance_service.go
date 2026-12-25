@@ -179,6 +179,11 @@ func (f *FleetService) SeedCriteria(ctx context.Context, taskID, source string, 
 // A ship task for a project with no verify commands is refused with
 // fleet.ErrNoVerifyCommands when fleet.require_verify_commands is set.
 // Otherwise it is let through, as it always was.
+//
+// A ship task for a research issue (see FleetConfig.ResearchLabels) is
+// queued as a scout task instead: such an issue has nothing to deliver, so a
+// ship task for it ends with no change. The returned task's Shape says what
+// was queued, and the task records fleetEventDispatchRerouted.
 func (f *FleetService) DispatchIssue(ctx context.Context, actor fleet.Actor, req fleet.DispatchRequest) (fleet.Task, error) {
 	if !f.Config.RequireVerifyCommands {
 		req.AllowUnverified = true
@@ -202,6 +207,17 @@ func (f *FleetService) DispatchIssue(ctx context.Context, actor fleet.Actor, req
 	}
 	if strings.EqualFold(strings.TrimSpace(issue.State), "closed") {
 		return fleet.Task{}, fmt.Errorf("%w: #%d", fleet.ErrIssueClosed, req.Issue)
+	}
+	rerouted := ""
+	if req.Shape == "" || req.Shape == fleet.ShapeShip {
+		if rerouted = f.Config.researchIssueMatch(issue); rerouted != "" {
+			req.Shape = fleet.ShapeScout
+			if strings.EqualFold(strings.TrimSpace(f.Config.ScoutBackend), fleetBackendCodex) {
+				// A model picked for a ship task is not one the scout
+				// backend runs; let the scout use its own.
+				req.Model = ""
+			}
+		}
 	}
 	busy, err := f.Store.ListTasks(ctx, fleet.TaskFilter{ProjectID: req.ProjectID, Statuses: []fleet.Status{
 		fleet.StatusQueued, fleet.StatusRunning, fleet.StatusVerifying, fleet.StatusReviewReady, fleet.StatusNeedsDecision,
@@ -228,12 +244,21 @@ func (f *FleetService) DispatchIssue(ctx context.Context, actor fleet.Actor, req
 		items = append(items, map[string]string{"id": c.ID, "text": c.Text})
 	}
 	_, _ = f.Store.AppendEvent(ctx, task.ID, fleet.EventIssueLinked, map[string]any{"number": req.Issue, "title": issue.Title, "items": items})
+	if rerouted != "" {
+		_, _ = f.Store.AppendEvent(ctx, task.ID, fleetEventDispatchRerouted, map[string]any{
+			"from": fleet.ShapeShip, "to": fleet.ShapeScout, "reason": issueGateReasonResearch, "matched": rerouted,
+		})
+	}
 	if err := f.SeedCriteria(ctx, task.ID, "dispatch", criteria); err != nil {
 		return task, err
 	}
 	f.Scheduler.Kick()
 	return task, nil
 }
+
+// fleetEventDispatchRerouted records a task queued in another shape than the
+// one asked for, and why.
+const fleetEventDispatchRerouted = "dispatch.rerouted"
 
 const fleetShipDeliveryInstructions = `Fleet delivery rules:
 Keep all changes in this task's worktree. Do not push commits, open or merge pull requests, or write to issues or other remote services. Fleet handles repository delivery. If the task requires any other remote write, list it in your final report as a proposed action with its target and reason, and leave it for the owner to review. Read-only remote queries are allowed. If you need an unavailable credential, report the blocker without searching for credentials outside the worktree.`

@@ -173,6 +173,9 @@ func (t *TelegramBot) fleetDispatchOne(ctx context.Context, key chatKey, userID 
 		t.send(key, t.fleetDispatchError(key, project, err))
 		return
 	}
+	if shape == fleet.ShapeShip && task.Shape == fleet.ShapeScout && args.Issue > 0 {
+		t.send(key, t.fleetMsg(key.chatID, "fleet_rerouted_scout", map[string]string{"{number}": strconv.Itoa(args.Issue)}))
+	}
 	t.fleetPostCard(ctx, key, task)
 }
 

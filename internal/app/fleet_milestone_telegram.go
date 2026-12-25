@@ -37,7 +37,9 @@ func (f *FleetService) attachMilestones(db *sql.DB) error {
 	batches.dispatch = func(ctx context.Context, actor fleet.Actor, req fleet.DispatchRequest) (fleet.Task, error) {
 		return fleetCommanderDispatch(ctx, f, actor, req)
 	}
-	batches.gate = fleetMilestoneGate
+	batches.gate = func(ctx context.Context, project fleet.Project, number int) (string, error) {
+		return fleetMilestoneGate(ctx, f.Config, project, number)
+	}
 	batches.pullRequest = func(ctx context.Context, repo string, number int) (FleetPullRequest, error) {
 		return f.IssueSync.Host.PullRequest(ctx, repo, number)
 	}
@@ -48,10 +50,15 @@ func (f *FleetService) attachMilestones(db *sql.DB) error {
 }
 
 // fleetMilestoneGate applies /ship's issue quality check to a batch's issue.
-func fleetMilestoneGate(ctx context.Context, project fleet.Project, number int) (string, error) {
+// A research issue is held back as well: a batch tracks ship tasks, and the
+// scout such an issue calls for is the owner's to send.
+func fleetMilestoneGate(ctx context.Context, cfg FleetConfig, project fleet.Project, number int) (string, error) {
 	issue, err := fleetFetchIssue(ctx, project.RepoPath, number)
 	if err != nil {
 		return "", fmt.Errorf("read issue #%d: %w", number, err)
+	}
+	if cfg.researchIssueMatch(issue) != "" {
+		return issueGateReasonResearch, nil
 	}
 	switch decision := decideIssueQualityGate(issue, false); decision.Action {
 	case issueQualityGateSkip, issueQualityGateNeedsClarification:

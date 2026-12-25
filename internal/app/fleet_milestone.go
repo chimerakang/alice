@@ -61,6 +61,7 @@ const (
 	reasonNeedsDetail      = "needs_clarification"
 	reasonDispatchFailed   = "dispatch_failed"
 	reasonNoVerifyCommands = "no_verify_commands"
+	reasonResearch         = issueGateReasonResearch
 )
 
 var errBatchNotFound = errors.New("milestone batch not found")
@@ -437,6 +438,9 @@ func (m *milestoneBatches) start(ctx context.Context, batch milestoneBatch, proj
 		}
 		if why != "" {
 			it.State, it.Reason, it.Detail = itemBlocked, reasonNeedsDetail, why
+			if why == issueGateReasonResearch {
+				it.Reason, it.Detail = reasonResearch, ""
+			}
 			return fleet.Task{}, nil
 		}
 	}
