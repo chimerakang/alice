@@ -83,7 +83,7 @@ func (t *TelegramBot) fleetMilestoneShip(ctx context.Context, key chatKey, userI
 		return false
 	}
 	fail := func(err error) bool {
-		t.send(key, t.fleetMsg(key.chatID, "fleet_error", map[string]string{"{error}": err.Error()}))
+		t.send(key, t.fleetDispatchError(key, project, err))
 		return true
 	}
 

@@ -184,9 +184,11 @@ func fleetErrorStatus(err error) (int, string) {
 	case errors.Is(err, fleet.ErrInvalidTransition), errors.Is(err, fleet.ErrConflict),
 		errors.Is(err, fleet.ErrProjectExists), errors.Is(err, fleet.ErrIssueBusy),
 		errors.Is(err, fleet.ErrIssueClosed), errors.Is(err, fleet.ErrNothingToApprove),
-		errors.Is(err, fleet.ErrNoVerifyCommands),
 		errors.Is(err, fleet.ErrNotFastForward):
 		return http.StatusConflict, "conflict"
+	case errors.Is(err, fleet.ErrNoVerifyCommands):
+		// Its own code, so the dashboard can say where to set them.
+		return http.StatusConflict, "no_verify_commands"
 	case errors.Is(err, errTasksNoGitHubRepo):
 		return http.StatusConflict, "no_github_repo"
 	case errors.Is(err, errTasksGitHubAuthRequired):

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { clsx } from "clsx";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
+import { Link } from "react-router-dom";
 import { FleetApiError, fleetApi, getApiToken, setApiToken } from "@/lib/fleetApi";
 import { parseBatchGoals } from "@/lib/fleet";
 import {
@@ -191,7 +192,8 @@ export default function FleetDispatchForm({ projects, defaultProject = "", onClo
           return;
         }
         const label = req.issue ? `#${req.issue}` : (req.goal ?? "").slice(0, 60);
-        failed.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
+        const refused = err instanceof FleetApiError && err.code === "no_verify_commands";
+        failed.push(`${label}: ${refused ? t("fleet.dispatch.error_no_verify_commands") : err instanceof Error ? err.message : String(err)}`);
       }
     }
     setBusy(false);
@@ -414,6 +416,14 @@ export default function FleetDispatchForm({ projects, defaultProject = "", onClo
         </form>
       )}
       {error && !needToken && <p className="text-xs text-error break-words">{error}</p>}
+      {shape === "ship" && !epicMode && currentProject && (currentProject.verify_commands ?? []).length === 0 && (
+        <p className="text-xs text-warning" data-testid="dispatch-no-verify">
+          {t("fleet.dispatch.no_verify_warning")}{" "}
+          <Link to="/fleet/projects" className="underline hover:text-gray-200">
+            {t("fleet.task.open_project_settings")}
+          </Link>
+        </p>
+      )}
       {epicNote && (
         <div className="text-xs space-y-1" data-testid="epic-created">
           <p className="text-success">{t("fleet.dispatch.epic_created", { number: epicNote.number })}</p>

@@ -228,6 +228,20 @@ describe("Fleet projects", () => {
     expect(web).toContain("無");
   });
 
+  it("warns about projects with no verify commands and links to them", () => {
+    state.current = loadedState([]);
+    const html = renderToStaticMarkup(<FleetProjects />);
+    const summary = html.slice(html.indexOf('data-testid="no-verify-summary"'), html.indexOf('data-project="app"'));
+    expect(summary).toContain("1 個專案還沒有設定驗收指令");
+    expect(summary).toContain('href="#project-web"');
+    expect(html).toContain('id="project-web"');
+    // Only the project without commands carries the warning.
+    const [app, web] = [html.slice(html.indexOf('data-project="app"'), html.indexOf('data-project="web"')), html.slice(html.indexOf('data-project="web"'))];
+    expect(app).not.toContain('data-testid="no-verify-warning"');
+    expect(web).toContain('data-testid="no-verify-warning"');
+    expect(web).toContain("未設定驗收指令");
+  });
+
   it("validates the form before sending it", () => {
     const base = { name: " App ", default_branch: " develop ", branch_prefix: " feat/ ", trust_mode: "direct-pr" as const, verify: "go build ./...\n\n  go test ./...  ", max_concurrent: "2", task_budget: "", daily_budget: "$7.5" };
     expect(projectRequest(base)).toEqual({

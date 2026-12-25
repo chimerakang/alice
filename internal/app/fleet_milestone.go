@@ -60,6 +60,7 @@ const (
 	reasonTargetMismatch   = "target_mismatch"
 	reasonNeedsDetail      = "needs_clarification"
 	reasonDispatchFailed   = "dispatch_failed"
+	reasonNoVerifyCommands = "no_verify_commands"
 )
 
 var errBatchNotFound = errors.New("milestone batch not found")
@@ -424,6 +425,9 @@ func (m *milestoneBatches) reconcile(ctx context.Context, batch milestoneBatch) 
 func (m *milestoneBatches) start(ctx context.Context, batch milestoneBatch, project fleet.Project, it *milestoneItem) (fleet.Task, error) {
 	fail := func(err error) (fleet.Task, error) {
 		it.Reason, it.Detail = reasonDispatchFailed, err.Error()
+		if errors.Is(err, fleet.ErrNoVerifyCommands) {
+			it.Reason, it.Detail = reasonNoVerifyCommands, ""
+		}
 		return fleet.Task{}, err
 	}
 	if m.gate != nil {

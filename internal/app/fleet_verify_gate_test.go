@@ -3,6 +3,9 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,8 +50,8 @@ func TestFleetDispatchRequiresVerifyCommandsWhenConfigured(t *testing.T) {
 			t.Errorf("%s for a project with no verify commands: task %q, err %v", name, task.ID, err)
 		}
 	}
-	if status, code := fleetErrorStatus(fleet.ErrNoVerifyCommands); status != 409 || code != "conflict" {
-		t.Errorf("HTTP mapping = %d %q, want 409 conflict", status, code)
+	if status, code := fleetErrorStatus(fleet.ErrNoVerifyCommands); status != 409 || code != "no_verify_commands" {
+		t.Errorf("HTTP mapping = %d %q, want 409 no_verify_commands", status, code)
 	}
 
 	// A scout is accepted by its report and needs no commands.
@@ -78,5 +81,56 @@ func TestFleetReconcilerFollowsItsConfig(t *testing.T) {
 	on, _ := newFleetTestService(t, FleetConfig{ReconcileIntervalMinutes: 30})
 	if on.Reconciler == nil || on.Reconciler.Interval != 30*time.Minute {
 		t.Fatalf("reconciler = %+v", on.Reconciler)
+	}
+}
+
+// A refused /ship says why and where to set the commands, not the raw error.
+func TestFleetShipRefusalExplainsMissingVerifyCommands(t *testing.T) {
+	e := newCardEnv(t)
+	e.svc.Config.RequireVerifyCommands = true
+
+	if !e.bot.handleFleetCommand(e.key, 42, "/ship fix the login test") {
+		t.Fatal("/ship was not handled")
+	}
+	got := nextFleetMessage(t, e.bot)
+	if !strings.HasPrefix(got, "fleet_no_verify_commands") || strings.Contains(got, "fleet_error") {
+		t.Fatalf("refusal = %q, want fleet_no_verify_commands", got)
+	}
+	if tasks, _ := e.svc.Store.ListTasks(context.Background(), fleet.TaskFilter{}); len(tasks) != 0 {
+		t.Fatalf("a refused dispatch left %d tasks", len(tasks))
+	}
+
+	// With a dashboard address, the message links to the settings page.
+	e.svc.Config.DashboardURL = "http://dash.example/"
+	wrapped := fmt.Errorf("issue #5: %w", fmt.Errorf("%w: %s", fleet.ErrNoVerifyCommands, e.project.ID))
+	if got := e.bot.fleetDispatchError(e.key, e.project, wrapped); !strings.Contains(got, "fleet_no_verify_commands_link") {
+		t.Errorf("message lacks the settings link: %q", got)
+	}
+	// Any other failure keeps the general wording.
+	if got := e.bot.fleetDispatchError(e.key, e.project, fleet.ErrIssueBusy); !strings.HasPrefix(got, "fleet_error") {
+		t.Errorf("other errors = %q, want fleet_error", got)
+	}
+
+	// A scout needs no commands, as the message says.
+	if !e.bot.handleFleetCommand(e.key, 42, "/scout look around") {
+		t.Fatal("/scout was not handled")
+	}
+	if tasks, _ := e.svc.Store.ListTasks(context.Background(), fleet.TaskFilter{}); len(tasks) != 1 {
+		t.Fatalf("tasks after /scout = %d, want 1", len(tasks))
+	}
+}
+
+func TestFleetVerifyGateMessagesAreTranslated(t *testing.T) {
+	i18n, err := NewI18nManager(filepath.Join("..", "..", "locales"), "zh-TW")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"zh-TW", "en"} {
+		bundle := i18n.languages[lang]
+		for key, vars := range map[string]string{"fleet_no_verify_commands": "{project}", "fleet_no_verify_commands_link": "{url}"} {
+			if bundle == nil || !strings.Contains(bundle.Messages[key], vars) {
+				t.Errorf("%s: %s is missing or lacks %s", lang, key, vars)
+			}
+		}
 	}
 }

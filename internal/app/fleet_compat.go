@@ -187,7 +187,12 @@ func (t *TelegramBot) fleetCompatParallel(ctx context.Context, key chatKey, user
 			ProjectID: project.ID, Goal: goal.Description, Shape: fleet.ShapeShip,
 		})
 		if err != nil {
-			t.fleetSendError(key, err)
+			t.send(key, t.fleetDispatchError(key, project, err))
+			// Every goal goes to the same project, so the rest would be
+			// refused for the same reason.
+			if errors.Is(err, fleet.ErrNoVerifyCommands) {
+				break
+			}
 			continue
 		}
 		t.fleetPostCard(ctx, key, task)
