@@ -3147,7 +3147,11 @@ type FleetDispatchRequest struct {
 	Milestone string `protobuf:"bytes,9,opt,name=milestone,proto3" json:"milestone,omitempty"`
 	// An existing epic issue number to append the new issue to. Only used when
 	// create_issue is true.
-	EpicIssue     int32 `protobuf:"varint,10,opt,name=epic_issue,json=epicIssue,proto3" json:"epic_issue,omitempty"`
+	EpicIssue int32 `protobuf:"varint,10,opt,name=epic_issue,json=epicIssue,proto3" json:"epic_issue,omitempty"`
+	// Dispatches a ship task for an issue even though the last ship task for
+	// it delivered nothing. Without it such a dispatch is refused with the
+	// code repeat_no_output.
+	ConfirmRepeat bool `protobuf:"varint,11,opt,name=confirm_repeat,json=confirmRepeat,proto3" json:"confirm_repeat,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3250,6 +3254,13 @@ func (x *FleetDispatchRequest) GetEpicIssue() int32 {
 		return x.EpicIssue
 	}
 	return 0
+}
+
+func (x *FleetDispatchRequest) GetConfirmRepeat() bool {
+	if x != nil {
+		return x.ConfirmRepeat
+	}
+	return false
 }
 
 // Body of POST /api/fleet/epics: creates an epic issue on GitHub. No task is
@@ -4618,7 +4629,7 @@ const file_alice_v1_fleet_proto_rawDesc = "" +
 	"created_at\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"E\n" +
 	"\x0eFleetAuditList\x123\n" +
-	"\aentries\x18\x01 \x03(\v2\x19.alice.v1.FleetAuditEntryR\aentries\"\xa6\x02\n" +
+	"\aentries\x18\x01 \x03(\v2\x19.alice.v1.FleetAuditEntryR\aentries\"\xcd\x02\n" +
 	"\x14FleetDispatchRequest\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x12\n" +
@@ -4633,7 +4644,8 @@ const file_alice_v1_fleet_proto_rawDesc = "" +
 	"\tmilestone\x18\t \x01(\tR\tmilestone\x12\x1d\n" +
 	"\n" +
 	"epic_issue\x18\n" +
-	" \x01(\x05R\tepicIssue\"q\n" +
+	" \x01(\x05R\tepicIssue\x12%\n" +
+	"\x0econfirm_repeat\x18\v \x01(\bR\rconfirmRepeat\"q\n" +
 	"\x10FleetEpicRequest\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12 \n" +

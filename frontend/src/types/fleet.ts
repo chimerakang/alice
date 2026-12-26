@@ -305,6 +305,8 @@ export interface FleetDispatchRequest {
   create_issue?: boolean;
   milestone?: string;
   epic_issue?: number;
+  /** Dispatch a ship task although the last one for the issue delivered nothing. */
+  confirm_repeat?: boolean;
 }
 
 /** Body of POST /api/fleet/epics. */

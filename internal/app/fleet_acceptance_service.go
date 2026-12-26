@@ -191,7 +191,24 @@ func (f *FleetService) SeedCriteria(ctx context.Context, taskID, source string, 
 // queued as a scout task instead: such an issue has nothing to deliver, so a
 // ship task for it ends with no change. The returned task's Shape says what
 // was queued, and the task records fleetEventDispatchRerouted.
+//
+// A ship task for an issue whose last ship task delivered nothing is refused
+// with errIssueRepeatNoOutput: the same task again is likely to end the same
+// way. DispatchIssueWith and ConfirmRepeat let it through.
 func (f *FleetService) DispatchIssue(ctx context.Context, actor fleet.Actor, req fleet.DispatchRequest) (fleet.Task, error) {
+	return f.DispatchIssueWith(ctx, actor, req, fleetDispatchOptions{})
+}
+
+// fleetDispatchOptions are the owner's answers to what a dispatch would
+// otherwise stop to ask.
+type fleetDispatchOptions struct {
+	// ConfirmRepeat dispatches a ship task for an issue even though the last
+	// one for it delivered nothing.
+	ConfirmRepeat bool
+}
+
+// DispatchIssueWith is DispatchIssue with the owner's confirmations.
+func (f *FleetService) DispatchIssueWith(ctx context.Context, actor fleet.Actor, req fleet.DispatchRequest, opts fleetDispatchOptions) (fleet.Task, error) {
 	if !f.Config.RequireVerifyCommands {
 		req.AllowUnverified = true
 	}
@@ -242,6 +259,15 @@ func (f *FleetService) DispatchIssue(ctx context.Context, actor fleet.Actor, req
 			return fleet.Task{}, fmt.Errorf("%w: #%d is being handled by task %s (%s)", fleet.ErrIssueBusy, req.Issue, o.ID, o.Status)
 		}
 	}
+	if (req.Shape == "" || req.Shape == fleet.ShapeShip) && !opts.ConfirmRepeat {
+		last, empty, err := f.lastShipDeliveredNothing(ctx, req.ProjectID, req.Issue)
+		if err != nil {
+			return fleet.Task{}, err
+		}
+		if empty {
+			return fleet.Task{}, &issueRepeatError{Issue: req.Issue, TaskID: last.ID}
+		}
+	}
 	criteria := openCriteria(issue)
 	task, err := f.Store.CreateTask(ctx, fleet.NewTask{
 		ProjectID: req.ProjectID, Shape: req.Shape, Model: req.Model, Priority: req.Priority, Budget: req.Budget,
@@ -266,6 +292,68 @@ func (f *FleetService) DispatchIssue(ctx context.Context, actor fleet.Actor, req
 	}
 	f.Scheduler.Kick()
 	return task, nil
+}
+
+// errIssueRepeatNoOutput is what a refused dispatch matches when the last ship
+// task for the issue delivered nothing and the owner has not confirmed
+// another.
+var errIssueRepeatNoOutput = errors.New("fleet: the last task for this issue delivered nothing")
+
+// issueRepeatError names the earlier task that delivered nothing.
+type issueRepeatError struct {
+	Issue  int
+	TaskID string
+}
+
+func (e *issueRepeatError) Error() string {
+	return fmt.Sprintf("the last task for #%d (%s) delivered nothing", e.Issue, e.TaskID)
+}
+
+func (e *issueRepeatError) Is(target error) bool { return target == errIssueRepeatNoOutput }
+
+// fleetNothingDeliveredReason starts the status reason alice-core's Deliverer
+// gives a ship task whose branch holds no change.
+const fleetNothingDeliveredReason = "nothing to deliver"
+
+// lastShipDeliveredNothing finds the most recent finished ship task for the
+// issue and reports whether it stopped with nothing to deliver. A task that
+// later delivered something is done, not cancelled or failed, and does not
+// count; nor does an earlier empty task once a later one has run.
+func (f *FleetService) lastShipDeliveredNothing(ctx context.Context, projectID string, issue int) (fleet.Task, bool, error) {
+	finished, err := f.Store.ListTasks(ctx, fleet.TaskFilter{ProjectID: projectID, Statuses: []fleet.Status{
+		fleet.StatusCancelled, fleet.StatusFailed, fleet.StatusDone,
+	}})
+	if err != nil {
+		return fleet.Task{}, false, err
+	}
+	var last fleet.Task
+	for _, t := range finished {
+		if t.Shape != fleet.ShapeShip || t.Source.Kind != fleet.SourceIssue || t.Source.IssueNumber != issue {
+			continue
+		}
+		if last.ID == "" || t.CreatedAt.After(last.CreatedAt) {
+			last = t
+		}
+	}
+	if last.ID == "" || last.Status == fleet.StatusDone {
+		return last, false, nil
+	}
+	events, err := f.Store.ListEvents(ctx, last.ID, 0, 0)
+	if err != nil {
+		return last, false, err
+	}
+	for _, ev := range events {
+		if ev.Type != fleet.EventStatus {
+			continue
+		}
+		var body struct {
+			Reason string `json:"reason"`
+		}
+		if json.Unmarshal(ev.Payload, &body) == nil && strings.HasPrefix(body.Reason, fleetNothingDeliveredReason) {
+			return last, true, nil
+		}
+	}
+	return last, false, nil
 }
 
 // errIssueDependencyOpen is what a refused dispatch matches when the issue
