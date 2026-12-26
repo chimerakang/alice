@@ -534,20 +534,20 @@ func (f *FleetService) Delivery(ctx context.Context, taskID string) (fleetDelive
 		in.VerifyCommands = len(project.VerifyCommands)
 	}
 	if task.Shape == fleet.ShapeShip {
-		if diff, err := f.Commander.TaskDiff(ctx, taskID); err == nil {
+		if diff, err := f.SharedDiff(ctx, taskID); err == nil {
 			in.Diff = &diff
 		}
 	}
 	d := buildFleetDelivery(in)
 	d.VerificationSkipped = deliverySkippedVerification(in.Events)
-	if d.Accept, err = f.Acceptance(ctx, taskID); err != nil {
+	// The events and the differences are already here; neither is read a
+	// second time for the acceptance state and the closing rule.
+	d.Accept, err = f.acceptanceFrom(ctx, taskID, func() ([]fleet.Event, error) { return in.Events, nil })
+	if err != nil {
 		return fleetDelivery{}, err
 	}
 	if d.Accept.Structured {
-		d.Gate, d.EvidenceOnly, err = f.CheckClose(ctx, taskID)
-		if err != nil {
-			return fleetDelivery{}, err
-		}
+		d.Gate, d.EvidenceOnly = closeGate(task, d.Accept, func() bool { return in.Diff != nil && diffIsEmpty(*in.Diff) })
 	}
 	return d, nil
 }
