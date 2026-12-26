@@ -974,6 +974,8 @@
       "no_verify_warning": "This project has no verify commands, so finished ship tasks are not checked.",
       "error_no_verify_commands": "Not dispatched: the project has no verify commands. Add them in project settings first, or dispatch a scout instead.",
       "error_dependency_open": "Not dispatched: the issue says it depends on issues that are still open ({{detail}}). Dispatch it once they are done, or remove that line from the issue body. A scout is not held by this.",
+      "error_repeat_no_output": "Not dispatched: the last ship task for this issue finished with no change at all ({{detail}}). The same task again is likely to end the same way; look at that task's record first, or dispatch a scout.",
+      "repeat_anyway": "Dispatch anyway ({{count}})",
       "github_section": "GitHub",
       "github_create_issue": "Create GitHub issue from this task",
       "github_no_remote": "No GitHub remote configured for this project.",

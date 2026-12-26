@@ -207,6 +207,34 @@ describe("FleetDispatchForm when a ship task becomes a scout", () => {
   });
 });
 
+describe("FleetDispatchForm when the issue's last task delivered nothing", () => {
+  const anyway = () => container.querySelector<HTMLButtonElement>('[data-testid="dispatch-repeat-anyway"]');
+
+  it("explains the refusal and sends the same request again once confirmed", async () => {
+    const Refusal = FleetApiError as unknown as new (message: string, code: string) => Error;
+    api.dispatch.mockRejectedValueOnce(new Refusal("the last task for #72 (abc) delivered nothing", "repeat_no_output"));
+    await render(false);
+    await submitGoal();
+    expect(container.textContent).toContain("沒有任何變更");
+    expect(anyway()).not.toBeNull();
+    expect(api.dispatch).toHaveBeenCalledTimes(1);
+    expect(api.dispatch.mock.calls[0][0].confirm_repeat).toBeUndefined();
+
+    await act(async () => anyway()!.click());
+    expect(api.dispatch).toHaveBeenCalledTimes(2);
+    expect(api.dispatch.mock.calls[1][0]).toEqual({ ...api.dispatch.mock.calls[0][0], confirm_repeat: true });
+    expect(anyway()).toBeNull();
+  });
+
+  it("offers nothing for another kind of refusal", async () => {
+    const Refusal = FleetApiError as unknown as new (message: string, code: string) => Error;
+    api.dispatch.mockRejectedValueOnce(new Refusal("issue is busy", "conflict"));
+    await render(false);
+    await submitGoal();
+    expect(anyway()).toBeNull();
+  });
+});
+
 describe("dispatchRefusal", () => {
   const refuse = (message: string, code: string) =>
     new (FleetApiError as unknown as new (message: string, code: string) => Error)(message, code);

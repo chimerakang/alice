@@ -437,6 +437,10 @@ message FleetDispatchRequest {
   // An existing epic issue number to append the new issue to. Only used when
   // create_issue is true.
   int32 epic_issue = 10;
+  // Dispatches a ship task for an issue even though the last ship task for
+  // it delivered nothing. Without it such a dispatch is refused with the
+  // code repeat_no_output.
+  bool confirm_repeat = 11;
 }
 
 // Body of POST /api/fleet/epics: creates an epic issue on GitHub. No task is

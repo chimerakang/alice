@@ -207,6 +207,9 @@ func fleetErrorStatus(err error) (int, string) {
 	case errors.Is(err, errIssueDependencyOpen):
 		// Its own code, so the dashboard can say what the issue waits on.
 		return http.StatusConflict, "dependency_open"
+	case errors.Is(err, errIssueRepeatNoOutput):
+		// Its own code, so the dashboard can offer to dispatch anyway.
+		return http.StatusConflict, "repeat_no_output"
 	case errors.Is(err, errTasksNoGitHubRepo):
 		return http.StatusConflict, "no_github_repo"
 	case errors.Is(err, errTasksGitHubAuthRequired):
@@ -782,7 +785,7 @@ func (wi *WebInterface) fleetDispatchTask(ctx context.Context, svc *FleetService
 		Model:     strings.TrimSpace(req.Model),
 		Priority:  int(req.Priority),
 		Budget:    fleet.Limit{CostUSD: req.BudgetUsd},
-	})
+	}, fleetDispatchOptions{ConfirmRepeat: req.ConfirmRepeat})
 	if err != nil {
 		return nil, err
 	}
