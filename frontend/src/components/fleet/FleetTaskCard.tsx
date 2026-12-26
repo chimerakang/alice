@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Clock, Coins, GitPullRequest, Search, Ship } from "lucide-react";
 import StatusBadge from "@/components/StatusBadge";
 import LivenessDot from "@/components/fleet/LivenessDot";
-import { firstLine, formatCost, formatDuration, livenessStyle, statusTone, taskElapsedMs } from "@/lib/fleet";
+import { firstLine, formatCost, formatDuration, livenessStyle, statusTone, taskElapsedMs, waitingOnLabel } from "@/lib/fleet";
 import { useNow } from "@/hooks/useNow";
 import type { FleetTask } from "@/types/fleet";
 
@@ -41,6 +41,11 @@ export default function FleetTaskCard({ task, showProject = true }: { task: Flee
         )}
         {task.status_reason && (
         <p className="mt-1 text-xs text-gray-500 line-clamp-2 break-words">{firstLine(task.status_reason)}</p>
+      )}
+      {task.waiting_on_task && (
+        <p className="mt-1 text-xs text-warning break-words" data-testid="serial-wait">
+          {t("fleet.task.serial_wait", { task: waitingOnLabel(task) })}
+        </p>
       )}
       {task.model && task.model_source && (
         <p className="mt-1 text-[11px] text-gray-500 line-clamp-1 break-words" data-testid="model-choice">

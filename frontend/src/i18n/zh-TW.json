@@ -1081,6 +1081,8 @@
     "task": {
       "original_brief": "原始任務說明",
       "startup_recovered": "服務重啟後已自動續跑",
+      "serial_wait": "串列模式：等 {{task}} 落地後才開工。",
+      "serial_wait_open": "查看那件任務",
       "startup_resume_capped": "已達重啟自動續跑上限，需要人工處理。",
       "back": "回到看板",
       "not_found": "找不到任務 {{id}}。",
@@ -1134,6 +1136,9 @@
       "default_branch": "目標分支",
       "branch_prefix": "任務分支前綴",
       "default_branch_help": "只影響變更後才開始的任務。",
+      "serial": "串列模式：前一件未落地時，不開始下一件交付任務",
+      "serial_help": "開啟後，這個專案只要有交付任務在待審核或待決策，排隊中的交付任務就不會開工，核准、取消或捨棄前一件後才繼續。調查任務不受影響。擱著不處理的任務會擋住整個專案。",
+      "serial_direct_pr": "注意：direct-pr 模式下 PR 一開任務就算完成，下一件會在 PR 合併前開工；要等到合併，需另外開啟 direct_pr_done_on_merge。",
       "max_concurrent": "並行上限",
       "task_budget": "單一任務預算（美元）",
       "daily_budget": "每日預算（美元）",

@@ -67,6 +67,7 @@ export interface ProjectDraft {
   trust_mode: FleetTrustMode;
   verify: string;
   max_concurrent: string;
+  serial: boolean;
   task_budget: string;
   daily_budget: string;
 }
@@ -79,6 +80,7 @@ export function projectDraft(p: FleetProject): ProjectDraft {
     trust_mode: p.trust_mode,
     verify: (p.verify_commands ?? []).join("\n"),
     max_concurrent: String(p.max_concurrent || 1),
+    serial: Boolean(p.serial),
     task_budget: p.budget?.task_cost_usd ? String(p.budget.task_cost_usd) : "",
     daily_budget: p.budget?.daily_cost_usd ? String(p.budget.daily_cost_usd) : "",
   };
@@ -100,6 +102,7 @@ export function projectRequest(d: ProjectDraft): { req: FleetProjectRequest | nu
       trust_mode: d.trust_mode,
       verify_commands: d.verify.split("\n").map((l) => l.trim()).filter(Boolean),
       max_concurrent: concurrent,
+      serial: d.serial,
       budget: { task_cost_usd: task, daily_cost_usd: daily },
     },
     error: "",

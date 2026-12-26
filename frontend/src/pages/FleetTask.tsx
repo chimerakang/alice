@@ -26,6 +26,7 @@ import {
   statusTone,
   taskElapsedMs,
   toolExecutionsFromEvents,
+  waitingOnLabel,
 } from "@/lib/fleet";
 import { useFleet } from "@/hooks/useFleet";
 import { useNow } from "@/hooks/useNow";
@@ -224,6 +225,14 @@ export default function FleetTaskPage() {
           </p>
         )}
         {task.status_reason && !needsDecision && <p className="text-sm text-gray-400 break-words">{task.status_reason}</p>}
+        {task.waiting_on_task && (
+          <p className="text-sm text-warning break-words" data-testid="serial-wait">
+            {t("fleet.task.serial_wait", { task: waitingOnLabel(task) })}{" "}
+            <Link to={`/fleet/tasks/${task.waiting_on_task}`} className="underline hover:text-white">
+              {t("fleet.task.serial_wait_open")}
+            </Link>
+          </p>
+        )}
         <dl className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-gray-500">
           <div>
             <dt className="inline">{t("fleet.task.elapsed")}: </dt>

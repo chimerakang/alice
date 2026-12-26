@@ -226,6 +226,10 @@ func (t *TelegramBot) fleetShowProject(ctx context.Context, key chatKey) bool {
 	if len(project.VerifyCommands) > 0 {
 		verify = strings.Join(project.VerifyCommands, "\n   ")
 	}
+	serialKey := "fleet_project_serial_off"
+	if project.Serial {
+		serialKey = "fleet_project_serial_on"
+	}
 	t.send(key, t.fleetMsg(key.chatID, "fleet_project_info", map[string]string{
 		"{name}":       project.Name,
 		"{id}":         project.ID,
@@ -234,6 +238,7 @@ func (t *TelegramBot) fleetShowProject(ctx context.Context, key chatKey) bool {
 		"{mode}":       string(project.TrustMode),
 		"{verify}":     verify,
 		"{concurrent}": strconv.Itoa(project.MaxConcurrent),
+		"{serial}":     t.fleetMsg(key.chatID, serialKey, nil),
 	}))
 	return true
 }

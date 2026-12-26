@@ -35,6 +35,8 @@ export interface FleetProject {
   trust_mode: FleetTrustMode;
   verify_commands: string[];
   max_concurrent: number;
+  /** Ship tasks of the project wait while one of them is in review or needs a decision. */
+  serial?: boolean;
   branch_prefix: string;
   budget: FleetProjectBudget | null;
   topics: FleetTopic[];
@@ -55,6 +57,9 @@ export interface FleetTask {
  /** Commands permitted by the backend for the current acceptance state. */
  actions?: FleetTaskAction[];
  blocked_actions?: FleetBlockedAction[];
+ /** A queued ship task of a serial project: the task it waits on, and that task's issue. */
+ waiting_on_task?: string;
+ waiting_on_issue?: number;
   id: string;
   project_id: string;
   project_name: string;
@@ -336,6 +341,7 @@ export interface FleetProjectRequest {
   trust_mode?: FleetTrustMode;
   verify_commands?: string[];
   max_concurrent?: number;
+  serial?: boolean;
   budget?: FleetProjectBudget;
   /** Empty or absent leaves the target branch unchanged. */
   default_branch?: string;

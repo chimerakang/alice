@@ -301,6 +301,7 @@ func fleetProjectProto(p fleet.Project, topics []topicBinding) *alicev1.FleetPro
 		TrustMode:       string(p.TrustMode),
 		VerifyCommands:  append([]string{}, p.VerifyCommands...),
 		MaxConcurrent:   int32(p.MaxConcurrent),
+		Serial:          p.Serial,
 		BranchPrefix:    p.BranchPrefix,
 		GithubAvailable: p.Remote != "",
 		Budget: &alicev1.FleetProjectBudget{
@@ -476,6 +477,7 @@ func (wi *WebInterface) fleetListTasks(ctx context.Context, svc *FleetService, r
 		entry.StartupRecovered, entry.StartupResumeCapped = fleetStartupResumeState(ctx, svc.Store, t)
 		fleetAnnotateModel(ctx, svc, entry, t)
 		fleetActionsProto(entry, svc.TaskActionsForList(ctx, t))
+		fleetAnnotateSerialHold(ctx, svc.Store, entry, t)
 		out.Tasks = append(out.Tasks, entry)
 	}
 	return out, nil
@@ -490,6 +492,7 @@ func (wi *WebInterface) fleetTaskReply(ctx context.Context, svc *FleetService, t
 	out.StartupRecovered, out.StartupResumeCapped = fleetStartupResumeState(ctx, svc.Store, task)
 	fleetAnnotateModel(ctx, svc, out, task)
 	fleetActionsProto(out, svc.TaskActions(ctx, task))
+	fleetAnnotateSerialHold(ctx, svc.Store, out, task)
 	return out
 }
 
@@ -670,6 +673,7 @@ func (wi *WebInterface) fleetRegisterProject(ctx context.Context, svc *FleetServ
 		TrustMode:      mode,
 		VerifyCommands: fleetCleanCommands(req.VerifyCommands),
 		MaxConcurrent:  int(req.MaxConcurrent),
+		Serial:         req.Serial,
 	}
 	if req.Budget != nil {
 		p.Budget.Task.CostUSD, p.Budget.Daily.CostUSD = req.Budget.TaskCostUsd, req.Budget.DailyCostUsd
@@ -720,6 +724,7 @@ func (wi *WebInterface) fleetUpdateProject(ctx context.Context, svc *FleetServic
 			p.TrustMode = mode
 			p.VerifyCommands = fleetCleanCommands(req.VerifyCommands)
 			p.MaxConcurrent = int(req.MaxConcurrent)
+			p.Serial = req.Serial
 			if req.Budget != nil {
 				p.Budget.Task.CostUSD, p.Budget.Daily.CostUSD = req.Budget.TaskCostUsd, req.Budget.DailyCostUsd
 			}
@@ -1005,4 +1010,20 @@ func (wi *WebInterface) fleetTaskDelivery(ctx context.Context, svc *FleetService
 		return nil, err
 	}
 	return fleetDeliveryProto(d), nil
+}
+
+// fleetAnnotateSerialHold says which task a queued one waits on in a serial
+// project, so a list shows why it has not started.
+func fleetAnnotateSerialHold(ctx context.Context, store *fleet.Store, entry *alicev1.FleetTask, task fleet.Task) {
+	if store == nil || task.Status != fleet.StatusQueued || task.Shape != fleet.ShapeShip {
+		return
+	}
+	held, ok, err := store.SerialHold(ctx, task)
+	if err != nil || !ok {
+		return
+	}
+	entry.WaitingOnTask = held.ID
+	if held.Source.Kind == fleet.SourceIssue {
+		entry.WaitingOnIssue = int32(held.Source.IssueNumber)
+	}
 }
