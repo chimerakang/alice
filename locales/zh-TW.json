@@ -440,6 +440,7 @@
     "fleet_model_reason_default": "拿不準，使用預設等級",
     "fleet_model_reason_escalated": "失敗後重試升級（{detail}）",
     "fleet_card_meter": "⏱ {elapsed} · 💰 ${cost}",
+    "fleet_card_meter_unpriced": "⏱ {elapsed} · 💰 未計價（{tokens} tokens）",
     "fleet_card_action_queued": "等待空位",
     "fleet_card_action_running": "Agent 工作中",
     "fleet_card_startup_recovered": "服務重啟後已自動續跑",

@@ -18,7 +18,9 @@ import { fleetApi } from "@/lib/fleetApi";
 import {
   describeEvent,
   firstLine,
+  costUnpriced,
   formatCost,
+  formatTokenTotal,
   formatDuration,
   isActive,
   parsePatch,
@@ -247,7 +249,11 @@ export default function FleetTaskPage() {
           <div>
             <dt className="inline">{t("fleet.task.cost")}: </dt>
             <dd className="inline text-gray-300 tabular-nums">
-              {formatCost(task.cost_usd)}
+              {costUnpriced(task) ? (
+                <span data-testid="task-cost-unpriced">{t("fleet.task.cost_unpriced_hint", { tokens: formatTokenTotal(task) })}</span>
+              ) : (
+                formatCost(task.cost_usd)
+              )}
               {task.budget_cost_usd > 0 && ` / ${formatCost(task.budget_cost_usd)}`}
             </dd>
           </div>
