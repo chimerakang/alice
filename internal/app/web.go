@@ -93,6 +93,7 @@ func (wi *WebInterface) CreateRouter() http.Handler {
 
 	// SPA fallback: serve index.html for all non-API routes (React Router handles client-side routing)
 	mux.HandleFunc("/", wi.handleSPAFallback)
+	mux.HandleFunc(debugGoroutinesPath, wi.handleDebugGoroutines)
 
 	// API endpoints
 	mux.HandleFunc("/api/health", wi.handleHealth)
