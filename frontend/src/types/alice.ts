@@ -166,9 +166,11 @@ export interface DecisionLog {
 
 export interface UnifiedToolEvent {
   id?: number;
-  sub_task_id: string;
+  /** Left out of a summary: the event sits inside its sub-task. */
+  sub_task_id?: string;
   tool_name: string;
-  input_json: string;
+  /** Left out of a summary. */
+  input_json?: string;
   output_json: string;
   ts: string;
   status: string;
@@ -176,7 +178,8 @@ export interface UnifiedToolEvent {
 
 export interface UnifiedArtifact {
   id?: number;
-  sub_task_id: string;
+  /** Left out of a summary: the artifact sits inside its sub-task. */
+  sub_task_id?: string;
   path: string;
   hash: string;
 }
