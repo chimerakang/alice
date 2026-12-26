@@ -569,3 +569,79 @@ func TestListUnifiedTaskGraphsSummary(t *testing.T) {
 		t.Fatalf("no view: %+v, %v", q, err)
 	}
 }
+
+func TestDeleteDecisionLogsBySessionIDKeepsOtherSessions(t *testing.T) {
+	s := newTestSQLiteStorage(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// "sessAx" would match the pattern "sess_x" under LIKE; "sess_x2" shares the prefix.
+	sessions := []string{"sess_x", "sessAx", "sess_x2", "sess_"}
+	for _, session := range sessions {
+		for turn := 0; turn < 2; turn++ {
+			id := unifiedDecisionTaskID(DecisionLog{SessionID: session, Timestamp: now.Add(time.Duration(turn) * time.Second)})
+			if err := s.UpsertUnifiedTask(UnifiedTask{ID: id, Goal: session, Engine: "direct", Backend: "codex", Status: "done", StartedAt: now}); err != nil {
+				t.Fatalf("UpsertUnifiedTask %s: %v", id, err)
+			}
+		}
+	}
+
+	if err := s.DeleteDecisionLogsBySessionID("sess_x"); err != nil {
+		t.Fatalf("DeleteDecisionLogsBySessionID: %v", err)
+	}
+
+	rows, err := s.db.Query(`SELECT goal, COUNT(*) FROM tasks GROUP BY goal`)
+	if err != nil {
+		t.Fatalf("query tasks: %v", err)
+	}
+	defer rows.Close()
+	left := map[string]int{}
+	for rows.Next() {
+		var goal string
+		var n int
+		if err := rows.Scan(&goal, &n); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		left[goal] = n
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	if len(left) != 3 || left["sessAx"] != 2 || left["sess_x2"] != 2 || left["sess_"] != 2 {
+		t.Fatalf("only sess_x should be gone, left: %v", left)
+	}
+}
+
+func TestDeleteDecisionTasksUsesPrimaryKey(t *testing.T) {
+	s := newTestSQLiteStorage(t)
+	lower, upper := decisionTaskIDRange("sess-plan")
+
+	rows, err := s.db.Query(`EXPLAIN QUERY PLAN `+deleteDecisionTasksSQL, lower, upper)
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, notUsed int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notUsed, &detail); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	if len(plan) == 0 {
+		t.Fatal("no query plan")
+	}
+	// Cascades may add lines for child tables; the tasks table itself must be searched, not scanned.
+	for _, detail := range plan {
+		if strings.HasPrefix(detail, "SCAN tasks") {
+			t.Fatalf("delete scans the tasks table: %v", plan)
+		}
+	}
+	if !strings.Contains(strings.Join(plan, "\n"), "SEARCH tasks USING") {
+		t.Fatalf("delete does not search tasks by index: %v", plan)
+	}
+}
