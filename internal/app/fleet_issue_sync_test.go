@@ -740,10 +740,13 @@ func TestIssueSyncExternallyMergedTaskWaitsForStructuredAcceptance(t *testing.T)
 }
 
 // scoutDone turns an issue task into a finished scout task.
-func (e *issueSyncEnv) scoutDone() fleet.Task {
+func (e *issueSyncEnv) scoutDone(beforeDone ...func(fleet.Task)) fleet.Task {
 	e.t.Helper()
 	ctx := context.Background()
 	task := e.task(213, fleet.TrustDirectPR, nil, fleet.StatusRunning, fleet.StatusVerifying)
+	for _, f := range beforeDone {
+		f(task)
+	}
 	if _, err := e.storage.db.Exec(`UPDATE fleet_tasks SET shape = ? WHERE id = ?`, string(fleet.ShapeScout), task.ID); err != nil {
 		e.t.Fatal(err)
 	}
@@ -799,4 +802,65 @@ func TestIssueSyncScoutReportOnClosedIssueSaysClosed(t *testing.T) {
 		t.Fatalf("scout sync closed an issue: %+v", res)
 	}
 	contains(t, e.host.commentFor(task.ID), "研究報告已完成", "- 已關閉")
+}
+
+// A Codex scout's report reaches the issue through the real path: the final
+// message is read, its per-item block recorded, and the comment built from it.
+func TestIssueSyncCodexScoutReportReachesTheIssue(t *testing.T) {
+	e := newIssueSyncEnv(t)
+	if e.svc.Accept == nil {
+		t.Fatal("test service has no acceptance log")
+	}
+	e.sync.Acceptance = e.svc.Acceptance
+	ctx := context.Background()
+	report := "Findings.\n\n```acceptance-report\n{\"items\":[" +
+		"{\"id\":\"item-1\",\"status\":\"needs_evidence\",\"note\":\"no samples\"}," +
+		"{\"id\":\"item-2\",\"status\":\"awaiting_external\",\"blocker\":{\"missing\":\"a signed licence\",\"owner\":\"legal\"}}" +
+		"]}\n```"
+	task := e.scoutDone(func(task fleet.Task) {
+		criteria := acceptCriteriaEntry{Version: 1, Items: []acceptCriterion{{ID: "item-1", Text: "first"}, {ID: "item-2", Text: "second"}}}
+		if err := e.svc.Accept.append(ctx, task.ID, acceptKindCriteria, 0, "system", criteria); err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range []struct {
+			kind    string
+			payload any
+		}{
+			{fleet.EventAgentText, map[string]string{"text": report}},
+			{fleet.EventAgentResult, map[string]any{"backend": "codex", "input_tokens": 10, "output_tokens": 2}},
+		} {
+			if _, err := e.svc.Store.AppendEvent(ctx, task.ID, ev.kind, ev.payload); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	res := e.run(task, IssueSyncOptions{})
+	if res.Stage != issueStageReport {
+		t.Fatalf("stage: %+v", res)
+	}
+	body := e.host.commentFor(task.ID)
+	contains(t, body, "逐項回報", "first：尚缺證據", "second：等待外部（a signed licence；負責: legal）")
+	if strings.Contains(body, "報告未提及") {
+		t.Errorf("reported items shown as not mentioned:\n%s", body)
+	}
+}
+
+func TestIssueSyncScoutReportNotMentionedOnlyBesideReportedItems(t *testing.T) {
+	e := newIssueSyncEnv(t)
+	task := e.scoutDone()
+	state := acceptStateOf("", "")
+	state.Items[0].Text, state.Items[0].Report = "first", acceptReportNone
+	state.Items[1].Text, state.Items[1].Report = "second", acceptReportNone
+	e.sync.Acceptance = func(context.Context, string) (acceptState, error) { return state, nil }
+
+	e.run(task, IssueSyncOptions{})
+	body := e.host.commentFor(task.ID)
+	contains(t, body, "仍未完成的項目", "- first", "- second")
+	if strings.Contains(body, "報告未提及") || strings.Contains(body, "逐項回報") {
+		t.Errorf("an unread report is described per item:\n%s", body)
+	}
+
+	state.Items[1].Report = acceptReportNeeds
+	e.run(task, IssueSyncOptions{})
+	contains(t, e.host.commentFor(task.ID), "first：報告未提及", "second：尚缺證據")
 }
