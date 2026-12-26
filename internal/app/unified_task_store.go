@@ -7,6 +7,7 @@ import (
 	"log"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // UnifiedTaskStore is the transitional task-centric persistence API for #114.
@@ -63,9 +64,9 @@ type UnifiedSubTask struct {
 
 type UnifiedToolEvent struct {
 	ID         int64     `json:"id,omitempty"`
-	SubTaskID  string    `json:"sub_task_id"`
+	SubTaskID  string    `json:"sub_task_id,omitempty"`
 	ToolName   string    `json:"tool_name"`
-	InputJSON  string    `json:"input_json"`
+	InputJSON  string    `json:"input_json,omitempty"`
 	OutputJSON string    `json:"output_json"`
 	Timestamp  time.Time `json:"ts"`
 	Status     string    `json:"status"`
@@ -73,7 +74,7 @@ type UnifiedToolEvent struct {
 
 type UnifiedArtifact struct {
 	ID        int64  `json:"id,omitempty"`
-	SubTaskID string `json:"sub_task_id"`
+	SubTaskID string `json:"sub_task_id,omitempty"`
 	Path      string `json:"path"`
 	Hash      string `json:"hash"`
 }
@@ -130,6 +131,9 @@ type UnifiedTaskQuery struct {
 	ProjectDir string
 	Status     string
 	HasReview  *bool
+	// Summary asks for what a list or a chart shows of each task: long
+	// texts cut short and no tool inputs. See unifiedTaskSummaryRunes.
+	Summary bool
 }
 
 func unifiedTaskTablesSQL() []string {
@@ -446,14 +450,27 @@ func (s *SQLiteStorage) InsertUnifiedReviewSubTaskResult(result UnifiedReviewSub
 	return err
 }
 
+// unifiedTaskSummaryRunes is how much of a task's goal, and of a sub-task's
+// description and result, a summary carries.
+const unifiedTaskSummaryRunes = 300
+
+// unifiedTaskBatch is how many parents one query loads the children of.
+const unifiedTaskBatch = 500
+
+// ListUnifiedTaskGraphs lists tasks with their sub-tasks, tool events,
+// artifacts and reviews. The children of all listed tasks are loaded
+// together, a few queries for the page whatever its size: the database has
+// one connection, so a page that asks once per task and per sub-task holds
+// every other reader up for as long as it takes.
 func (s *SQLiteStorage) ListUnifiedTaskGraphs(query UnifiedTaskQuery) ([]UnifiedTaskGraph, error) {
 	where, args := unifiedTaskWhere(query)
 	limit := query.Limit
 	if limit <= 0 {
 		limit = 100
 	}
+	text := unifiedTaskText(query.Summary)
 	rows, err := s.db.Query(`
-		SELECT id, chat_id, thread_id, project_dir, goal, engine, backend, status,
+		SELECT id, chat_id, thread_id, project_dir, `+text("goal")+`, engine, backend, status,
 		       github_issue_number, started_at, ended_at,
 		       total_input_tokens, total_output_tokens, total_cost_usd
 		FROM tasks`+where+`
@@ -462,36 +479,210 @@ func (s *SQLiteStorage) ListUnifiedTaskGraphs(query UnifiedTaskQuery) ([]Unified
 	if err != nil {
 		return nil, err
 	}
-
 	tasks := make([]UnifiedTaskGraph, 0)
+	taskAt := map[string]int{}
+	taskIDs := []any{}
 	for rows.Next() {
 		task, err := scanUnifiedTask(rows)
 		if err != nil {
 			rows.Close()
 			return nil, err
 		}
-		tasks = append(tasks, UnifiedTaskGraph{UnifiedTask: task})
+		task.Goal = unifiedTaskClip(task.Goal, query.Summary)
+		taskAt[task.ID] = len(tasks)
+		taskIDs = append(taskIDs, task.ID)
+		tasks = append(tasks, UnifiedTaskGraph{
+			UnifiedTask: task,
+			SubTasks:    make([]UnifiedSubTaskGraph, 0),
+			Reviews:     make([]UnifiedReviewGraph, 0),
+		})
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
+	if err := closeRows(rows); err != nil {
 		return nil, err
 	}
-	if err := rows.Close(); err != nil {
+
+	// A sub-task or a review is found again by where it sits in its task.
+	type place struct{ task, at int }
+	subTaskAt := map[string]place{}
+	subTaskIDs := []any{}
+	err = s.queryUnifiedChildren(`
+		SELECT id, task_id, idx, `+text("description")+`, model, status, `+text("result_text")+`,
+		       input_tokens, output_tokens, cost_usd, started_at, ended_at,
+		       routing_reason, routing_latency_ms
+		FROM sub_tasks
+		WHERE task_id IN (%s)
+		ORDER BY idx ASC`, taskIDs, func(rows *sql.Rows) error {
+		subTask, err := scanUnifiedSubTask(rows)
+		if err != nil {
+			return err
+		}
+		subTask.Description = unifiedTaskClip(subTask.Description, query.Summary)
+		subTask.ResultText = unifiedTaskClip(subTask.ResultText, query.Summary)
+		t := taskAt[subTask.TaskID]
+		subTaskAt[subTask.ID] = place{t, len(tasks[t].SubTasks)}
+		subTaskIDs = append(subTaskIDs, subTask.ID)
+		tasks[t].SubTasks = append(tasks[t].SubTasks, UnifiedSubTaskGraph{
+			UnifiedSubTask: subTask,
+			ToolEvents:     make([]UnifiedToolEvent, 0),
+			Artifacts:      make([]UnifiedArtifact, 0),
+		})
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	for i := range tasks {
-		subTasks, err := s.listUnifiedSubTaskGraphs(tasks[i].ID)
-		if err != nil {
-			return nil, err
+
+	// A summary's events and artifacts sit inside their sub-task and do
+	// not repeat its id; nor do they carry the tool's input, by far the
+	// largest part of a page.
+	input := "input_json"
+	if query.Summary {
+		input = "''"
+	}
+	err = s.queryUnifiedChildren(`
+		SELECT id, sub_task_id, tool_name, `+input+`, output_json, ts, status
+		FROM tool_events
+		WHERE sub_task_id IN (%s)
+		ORDER BY ts ASC, id ASC`, subTaskIDs, func(rows *sql.Rows) error {
+		var event UnifiedToolEvent
+		var ts string
+		if err := rows.Scan(&event.ID, &event.SubTaskID, &event.ToolName, &event.InputJSON, &event.OutputJSON, &ts, &event.Status); err != nil {
+			return err
 		}
-		reviews, err := s.listUnifiedReviewGraphs(tasks[i].ID)
-		if err != nil {
-			return nil, err
+		event.Timestamp = parseDBTime(ts)
+		at := subTaskAt[event.SubTaskID]
+		if query.Summary {
+			event.SubTaskID = ""
 		}
-		tasks[i].SubTasks = subTasks
-		tasks[i].Reviews = reviews
+		sub := &tasks[at.task].SubTasks[at.at]
+		sub.ToolEvents = append(sub.ToolEvents, event)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	err = s.queryUnifiedChildren(`
+		SELECT id, sub_task_id, path, hash
+		FROM artifacts
+		WHERE sub_task_id IN (%s)
+		ORDER BY id ASC`, subTaskIDs, func(rows *sql.Rows) error {
+		var artifact UnifiedArtifact
+		if err := rows.Scan(&artifact.ID, &artifact.SubTaskID, &artifact.Path, &artifact.Hash); err != nil {
+			return err
+		}
+		at := subTaskAt[artifact.SubTaskID]
+		if query.Summary {
+			artifact.SubTaskID = ""
+		}
+		sub := &tasks[at.task].SubTasks[at.at]
+		sub.Artifacts = append(sub.Artifacts, artifact)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	reviewAt := map[int64]place{}
+	reviewIDs := []any{}
+	err = s.queryUnifiedChildren(`
+		SELECT id, task_id, reviewer_model, verdict, overall_score, feedback_text,
+		       issue_tags, input_tokens, output_tokens, cost_usd, block_count, auto_fixed_count, source, created_at
+		FROM review_results
+		WHERE task_id IN (%s)
+		ORDER BY created_at DESC, id DESC`, taskIDs, func(rows *sql.Rows) error {
+		review := UnifiedReviewGraph{SubTaskResults: make([]UnifiedReviewSubTaskResult, 0)}
+		var tagsJSON, createdAt string
+		if err := rows.Scan(
+			&review.ID, &review.TaskID, &review.ReviewerModel, &review.Verdict,
+			&review.OverallScore, &review.FeedbackText, &tagsJSON,
+			&review.InputTokens, &review.OutputTokens, &review.CostUSD,
+			&review.BlockCount, &review.AutoFixedCount, &review.Source, &createdAt,
+		); err != nil {
+			return err
+		}
+		review.IssueTags = parseStringListJSON(tagsJSON)
+		review.CreatedAt = parseDBTime(createdAt)
+		t := taskAt[review.TaskID]
+		reviewAt[review.ID] = place{t, len(tasks[t].Reviews)}
+		reviewIDs = append(reviewIDs, review.ID)
+		tasks[t].Reviews = append(tasks[t].Reviews, review)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	err = s.queryUnifiedChildren(`
+		SELECT id, review_id, sub_task_id, score, feedback, issue_tags
+		FROM review_subtask_results
+		WHERE review_id IN (%s)
+		ORDER BY id ASC`, reviewIDs, func(rows *sql.Rows) error {
+		var result UnifiedReviewSubTaskResult
+		var tagsJSON string
+		if err := rows.Scan(&result.ID, &result.ReviewID, &result.SubTaskID, &result.Score, &result.Feedback, &tagsJSON); err != nil {
+			return err
+		}
+		result.IssueTags = parseStringListJSON(tagsJSON)
+		at := reviewAt[result.ReviewID]
+		review := &tasks[at.task].Reviews[at.at]
+		review.SubTaskResults = append(review.SubTaskResults, result)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return tasks, nil
+}
+
+// queryUnifiedChildren runs a query over the children of the given parents,
+// unifiedTaskBatch parents at a time, and hands each row to add. The query
+// names the parents as "IN (%s)". Its order holds within one parent only
+// when the batches do not split what it sorts: each batch is whole parents,
+// and every caller files a row under its own parent, so it does.
+func (s *SQLiteStorage) queryUnifiedChildren(query string, parents []any, add func(*sql.Rows) error) error {
+	for start := 0; start < len(parents); start += unifiedTaskBatch {
+		batch := parents[start:min(start+unifiedTaskBatch, len(parents))]
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := s.db.Query(fmt.Sprintf(query, marks), batch...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			if err := add(rows); err != nil {
+				rows.Close()
+				return err
+			}
+		}
+		if err := closeRows(rows); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func closeRows(rows *sql.Rows) error {
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	return rows.Close()
+}
+
+// unifiedTaskText gives the SQL for a text column: whole, or for a summary
+// only as much as it carries plus one character that tells it was cut.
+func unifiedTaskText(summary bool) func(column string) string {
+	return func(column string) string {
+		if !summary {
+			return column
+		}
+		return fmt.Sprintf("substr(%s, 1, %d)", column, unifiedTaskSummaryRunes+1)
+	}
+}
+
+func unifiedTaskClip(text string, summary bool) string {
+	if !summary || utf8.RuneCountInString(text) <= unifiedTaskSummaryRunes {
+		return text
+	}
+	return string([]rune(text)[:unifiedTaskSummaryRunes]) + "…"
 }
 
 func (s *SQLiteStorage) CountUnifiedTasks(query UnifiedTaskQuery) (int64, error) {
@@ -572,166 +763,6 @@ func scanUnifiedSubTask(scanner sqlScanner) (UnifiedSubTask, error) {
 	subTask.StartedAt = parseDBTime(startedAt.String)
 	subTask.EndedAt = parseNullableDBTime(endedAt)
 	return subTask, nil
-}
-
-func (s *SQLiteStorage) listUnifiedSubTaskGraphs(taskID string) ([]UnifiedSubTaskGraph, error) {
-	rows, err := s.db.Query(`
-		SELECT id, task_id, idx, description, model, status, result_text,
-		       input_tokens, output_tokens, cost_usd, started_at, ended_at,
-		       routing_reason, routing_latency_ms
-		FROM sub_tasks
-		WHERE task_id = ?
-		ORDER BY idx ASC`, taskID)
-	if err != nil {
-		return nil, err
-	}
-
-	subTasks := make([]UnifiedSubTaskGraph, 0)
-	for rows.Next() {
-		subTask, err := scanUnifiedSubTask(rows)
-		if err != nil {
-			rows.Close()
-			return nil, err
-		}
-		subTasks = append(subTasks, UnifiedSubTaskGraph{
-			UnifiedSubTask: subTask,
-		})
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	for i := range subTasks {
-		events, err := s.listUnifiedToolEvents(subTasks[i].ID)
-		if err != nil {
-			return nil, err
-		}
-		artifacts, err := s.listUnifiedArtifacts(subTasks[i].ID)
-		if err != nil {
-			return nil, err
-		}
-		subTasks[i].ToolEvents = events
-		subTasks[i].Artifacts = artifacts
-	}
-	return subTasks, nil
-}
-
-func (s *SQLiteStorage) listUnifiedToolEvents(subTaskID string) ([]UnifiedToolEvent, error) {
-	rows, err := s.db.Query(`
-		SELECT id, sub_task_id, tool_name, input_json, output_json, ts, status
-		FROM tool_events
-		WHERE sub_task_id = ?
-		ORDER BY ts ASC, id ASC`, subTaskID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	events := make([]UnifiedToolEvent, 0)
-	for rows.Next() {
-		var event UnifiedToolEvent
-		var ts string
-		if err := rows.Scan(&event.ID, &event.SubTaskID, &event.ToolName, &event.InputJSON, &event.OutputJSON, &ts, &event.Status); err != nil {
-			return nil, err
-		}
-		event.Timestamp = parseDBTime(ts)
-		events = append(events, event)
-	}
-	return events, rows.Err()
-}
-
-func (s *SQLiteStorage) listUnifiedArtifacts(subTaskID string) ([]UnifiedArtifact, error) {
-	rows, err := s.db.Query(`
-		SELECT id, sub_task_id, path, hash
-		FROM artifacts
-		WHERE sub_task_id = ?
-		ORDER BY id ASC`, subTaskID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	artifacts := make([]UnifiedArtifact, 0)
-	for rows.Next() {
-		var artifact UnifiedArtifact
-		if err := rows.Scan(&artifact.ID, &artifact.SubTaskID, &artifact.Path, &artifact.Hash); err != nil {
-			return nil, err
-		}
-		artifacts = append(artifacts, artifact)
-	}
-	return artifacts, rows.Err()
-}
-
-func (s *SQLiteStorage) listUnifiedReviewGraphs(taskID string) ([]UnifiedReviewGraph, error) {
-	rows, err := s.db.Query(`
-		SELECT id, task_id, reviewer_model, verdict, overall_score, feedback_text,
-		       issue_tags, input_tokens, output_tokens, cost_usd, block_count, auto_fixed_count, source, created_at
-		FROM review_results
-		WHERE task_id = ?
-		ORDER BY created_at DESC, id DESC`, taskID)
-	if err != nil {
-		return nil, err
-	}
-
-	reviews := make([]UnifiedReviewGraph, 0)
-	for rows.Next() {
-		var review UnifiedReviewGraph
-		var tagsJSON, createdAt string
-		if err := rows.Scan(
-			&review.ID, &review.TaskID, &review.ReviewerModel, &review.Verdict,
-			&review.OverallScore, &review.FeedbackText, &tagsJSON,
-			&review.InputTokens, &review.OutputTokens, &review.CostUSD,
-			&review.BlockCount, &review.AutoFixedCount, &review.Source, &createdAt,
-		); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		review.IssueTags = parseStringListJSON(tagsJSON)
-		review.CreatedAt = parseDBTime(createdAt)
-		reviews = append(reviews, review)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	for i := range reviews {
-		subTaskResults, err := s.listUnifiedReviewSubTaskResults(reviews[i].ID)
-		if err != nil {
-			return nil, err
-		}
-		reviews[i].SubTaskResults = subTaskResults
-	}
-	return reviews, nil
-}
-
-func (s *SQLiteStorage) listUnifiedReviewSubTaskResults(reviewID int64) ([]UnifiedReviewSubTaskResult, error) {
-	rows, err := s.db.Query(`
-		SELECT id, review_id, sub_task_id, score, feedback, issue_tags
-		FROM review_subtask_results
-		WHERE review_id = ?
-		ORDER BY id ASC`, reviewID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	results := make([]UnifiedReviewSubTaskResult, 0)
-	for rows.Next() {
-		var result UnifiedReviewSubTaskResult
-		var tagsJSON string
-		if err := rows.Scan(&result.ID, &result.ReviewID, &result.SubTaskID, &result.Score, &result.Feedback, &tagsJSON); err != nil {
-			return nil, err
-		}
-		result.IssueTags = parseStringListJSON(tagsJSON)
-		results = append(results, result)
-	}
-	return results, rows.Err()
 }
 
 func parseStringListJSON(raw string) []string {
