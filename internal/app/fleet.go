@@ -91,6 +91,12 @@ type FleetConfig struct {
 	// long. Zero uses defaultFleetStaleAfterDays; a negative value turns the
 	// mark off.
 	StaleAfterDays int `json:"stale_after_days"`
+	// GHTokenRefreshMinutes is how often alice reads gh's token again to
+	// hand it to gh commands directly, so they do not each read the
+	// keychain (see ghTokenSource). Zero uses
+	// defaultGHTokenRefreshMinutes; a negative value turns this off and
+	// leaves gh to find its token itself.
+	GHTokenRefreshMinutes int `json:"gh_token_refresh_minutes"`
 	// ResearchLabels and ResearchTitleMarkers mark an issue as research: one
 	// that asks for findings, not for a change to deliver. A ship task
 	// dispatched for such an issue becomes a scout task, and a milestone
@@ -372,6 +378,9 @@ func (f *FleetService) Start(ctx context.Context) error {
 		}
 		return nil
 	})
+	if every := f.Config.ghTokenRefreshEvery(); every > 0 {
+		startGHTokens(ctx, every)
+	}
 	f.run("fleet.scheduler", func() error { return f.Scheduler.Run(ctx) })
 	f.run("fleet.watcher", func() error { return f.Watcher.Run(ctx) })
 	if f.Reconciler != nil {

@@ -106,6 +106,7 @@
     "direct_pr_done_on_merge": false,
     "reconcile_interval_minutes": 10,
     "stale_after_days": 7,
+    "gh_token_refresh_minutes": 30,
     "research_labels": ["research"],
     "research_title_markers": ["[Research]"],
     "dashboard_url": "",
