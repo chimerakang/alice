@@ -19,7 +19,7 @@ import {
 } from "@/lib/fleetForms";
 import { useFleetStore } from "@/stores/fleetStore";
 import type { TFunction } from "i18next";
-import type { FleetGitHubStatus, FleetIssue, FleetMilestone, FleetProject, FleetShape } from "@/types/fleet";
+import type { FleetDispatchRequest, FleetGitHubStatus, FleetIssue, FleetMilestone, FleetProject, FleetShape } from "@/types/fleet";
 
 type Mode = DispatchMode;
 
