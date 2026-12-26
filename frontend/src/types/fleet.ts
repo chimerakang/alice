@@ -62,6 +62,8 @@ export interface FleetTask {
  waiting_on_issue?: number;
  /** Whole days the task has waited on the owner, once past the configured limit; 0 or absent otherwise. */
  stale_days?: number;
+ /** Why the task ended because of something done on GitHub outside the fleet, or "". */
+ ended_outside?: "" | "issue_closed" | "pr_merged";
   id: string;
   project_id: string;
   project_name: string;

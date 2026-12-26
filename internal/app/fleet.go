@@ -215,6 +215,8 @@ type FleetService struct {
 	// diffReads is the reads of task differences that pages share.
 	diffMu    sync.Mutex
 	diffReads map[string]*fleetDiffRead
+	// endedOutsideSeen keeps endedOutside's answer per finished task.
+	endedOutsideSeen sync.Map
 }
 
 // globalFleet is the running fleet, or nil when the fleet is disabled.

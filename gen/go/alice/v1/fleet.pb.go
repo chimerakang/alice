@@ -401,7 +401,12 @@ type FleetTask struct {
 	WaitingOnIssue int32  `protobuf:"varint,39,opt,name=waiting_on_issue,json=waitingOnIssue,proto3" json:"waiting_on_issue,omitempty"`
 	// Whole days a review_ready or needs_decision task has waited on the
 	// owner, set once that reaches fleet.stale_after_days; zero otherwise.
-	StaleDays     int32 `protobuf:"varint,40,opt,name=stale_days,json=staleDays,proto3" json:"stale_days,omitempty"`
+	StaleDays int32 `protobuf:"varint,40,opt,name=stale_days,json=staleDays,proto3" json:"stale_days,omitempty"`
+	// Set when the task reached its final state because of something done on
+	// GitHub outside the fleet: "issue_closed" for a task cancelled because its
+	// issue was closed, "pr_merged" for one finished because its pull request
+	// was merged. Empty otherwise.
+	EndedOutside  string `protobuf:"bytes,41,opt,name=ended_outside,json=endedOutside,proto3" json:"ended_outside,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -714,6 +719,13 @@ func (x *FleetTask) GetStaleDays() int32 {
 		return x.StaleDays
 	}
 	return 0
+}
+
+func (x *FleetTask) GetEndedOutside() string {
+	if x != nil {
+		return x.EndedOutside
+	}
+	return ""
 }
 
 // FleetBlockedAction is a command that cannot be carried out right now.
@@ -4364,7 +4376,7 @@ const file_alice_v1_fleet_proto_rawDesc = "" +
 	"\x10github_available\x18\x0e \x01(\bR\x0fgithubAvailable\x12\x16\n" +
 	"\x06serial\x18\x0f \x01(\bR\x06serial\"F\n" +
 	"\x10FleetProjectList\x122\n" +
-	"\bprojects\x18\x01 \x03(\v2\x16.alice.v1.FleetProjectR\bprojects\"\xc3\v\n" +
+	"\bprojects\x18\x01 \x03(\v2\x16.alice.v1.FleetProjectR\bprojects\"\xe8\v\n" +
 	"\tFleetTask\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -4416,7 +4428,8 @@ const file_alice_v1_fleet_proto_rawDesc = "" +
 	"\x0fwaiting_on_task\x18& \x01(\tR\rwaitingOnTask\x12(\n" +
 	"\x10waiting_on_issue\x18' \x01(\x05R\x0ewaitingOnIssue\x12\x1d\n" +
 	"\n" +
-	"stale_days\x18( \x01(\x05R\tstaleDays\"Z\n" +
+	"stale_days\x18( \x01(\x05R\tstaleDays\x12#\n" +
+	"\rended_outside\x18) \x01(\tR\fendedOutside\"Z\n" +
 	"\x12FleetBlockedAction\x12\x16\n" +
 	"\x06action\x18\x01 \x01(\tR\x06action\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x14\n" +

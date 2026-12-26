@@ -58,6 +58,11 @@ export function isFinished(status: FleetStatus): boolean {
 
 export type FleetTone = "success" | "error" | "warning" | "info" | "neutral";
 
+/** The i18n key of the task's status label; a task ended by a closed issue has its own. */
+export function statusLabelKey(task: Pick<FleetTask, "status" | "ended_outside">): string {
+  return task.ended_outside === "issue_closed" ? "fleet.task.ended_outside_issue_closed" : `fleet.status.${task.status}`;
+}
+
 export function statusTone(status: FleetStatus): FleetTone {
   switch (status) {
     case "running":

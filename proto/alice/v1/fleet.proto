@@ -121,6 +121,11 @@ message FleetTask {
   // Whole days a review_ready or needs_decision task has waited on the
   // owner, set once that reaches fleet.stale_after_days; zero otherwise.
   int32 stale_days = 40;
+  // Set when the task reached its final state because of something done on
+  // GitHub outside the fleet: "issue_closed" for a task cancelled because its
+  // issue was closed, "pr_merged" for one finished because its pull request
+  // was merged. Empty otherwise.
+  string ended_outside = 41;
 }
 
 // FleetBlockedAction is a command that cannot be carried out right now.
