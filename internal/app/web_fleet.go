@@ -578,7 +578,7 @@ func (wi *WebInterface) fleetEvents(ctx context.Context, svc *FleetService, r *h
 }
 
 func (wi *WebInterface) fleetTaskDiff(ctx context.Context, svc *FleetService, r *http.Request) (proto.Message, error) {
-	diff, err := svc.Commander.TaskDiff(ctx, r.PathValue("id"))
+	diff, err := svc.SharedDiff(ctx, r.PathValue("id"))
 	if errors.Is(err, fleet.ErrNoWorkspace) {
 		// A task that has not started has no differences to show.
 		return &alicev1.FleetDiff{}, nil

@@ -127,3 +127,121 @@ func TestFleetAuthStatus(t *testing.T) {
 		})
 	}
 }
+
+// One view of a task asks for its differences several times at once. They
+// are read from git once.
+func TestFleetPageRequestsShareOneDiffRead(t *testing.T) {
+	svc := &FleetService{}
+	release := make(chan struct{})
+	var reads atomic.Int32
+	read := func(context.Context, string) (fleet.TaskDiff, error) {
+		reads.Add(1)
+		<-release
+		return fleet.TaskDiff{Stat: "1 file changed"}, nil
+	}
+
+	got := make(chan fleet.TaskDiff, 3)
+	for i := 0; i < 3; i++ {
+		go func() {
+			d, err := svc.shareDiff(context.Background(), "t1", read)
+			if err != nil {
+				t.Error(err)
+			}
+			got <- d
+		}()
+	}
+	// Another task's differences are its own read.
+	go func() { _, _ = svc.shareDiff(context.Background(), "t2", read) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for reads.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	close(release)
+	for i := 0; i < 3; i++ {
+		if d := <-got; d.Stat != "1 file changed" {
+			t.Fatalf("request %d got %q", i, d.Stat)
+		}
+	}
+	svc.noChangesReads.Wait()
+	if n := reads.Load(); n != 2 {
+		t.Fatalf("git was read %d times for two tasks, want 2", n)
+	}
+
+	// A request right after is answered by the read just finished; one
+	// after the sharing time reads again.
+	if _, err := svc.shareDiff(context.Background(), "t1", read); err != nil || reads.Load() != 2 {
+		t.Fatalf("a request right after read git again (reads %d, err %v)", reads.Load(), err)
+	}
+	svc.diffMu.Lock()
+	svc.diffReads["t1"].at = time.Now().Add(-2 * fleetDiffShareFor)
+	svc.diffMu.Unlock()
+	if _, err := svc.shareDiff(context.Background(), "t1", read); err != nil || reads.Load() != 3 {
+		t.Fatalf("an old read was reused (reads %d, err %v)", reads.Load(), err)
+	}
+}
+
+// A read that failed answers those waiting on it and nobody after them.
+func TestFleetSharedDiffDoesNotKeepFailure(t *testing.T) {
+	svc := &FleetService{}
+	var reads atomic.Int32
+	read := func(context.Context, string) (fleet.TaskDiff, error) {
+		if reads.Add(1) == 1 {
+			return fleet.TaskDiff{}, fleet.ErrNoWorkspace
+		}
+		return fleet.TaskDiff{Stat: "ok"}, nil
+	}
+	if _, err := svc.shareDiff(context.Background(), "t1", read); err != fleet.ErrNoWorkspace {
+		t.Fatalf("want the read's own error, got %v", err)
+	}
+	d, err := svc.shareDiff(context.Background(), "t1", read)
+	if err != nil || d.Stat != "ok" {
+		t.Fatalf("the failure was kept: %q, %v", d.Stat, err)
+	}
+}
+
+// A request that goes away stops waiting; the read goes on for the others.
+func TestFleetSharedDiffSurvivesTheFirstRequestLeaving(t *testing.T) {
+	svc := &FleetService{}
+	release := make(chan struct{})
+	started := make(chan struct{})
+	var reads atomic.Int32
+	read := func(ctx context.Context, _ string) (fleet.TaskDiff, error) {
+		if reads.Add(1) == 1 {
+			close(started)
+		}
+		<-release
+		return fleet.TaskDiff{Stat: "ok"}, ctx.Err()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	first := make(chan error, 1)
+	go func() { _, err := svc.shareDiff(ctx, "t1", read); first <- err }()
+	<-started
+	second := make(chan fleet.TaskDiff, 1)
+	go func() { d, _ := svc.shareDiff(context.Background(), "t1", read); second <- d }()
+	cancel()
+	if err := <-first; err != context.Canceled {
+		t.Fatalf("the request that left got %v", err)
+	}
+	close(release)
+	if d := <-second; d.Stat != "ok" {
+		t.Fatalf("the other request got %q", d.Stat)
+	}
+	if n := reads.Load(); n != 1 {
+		t.Fatalf("git was read %d times, want 1", n)
+	}
+}
+
+// The closing rule asks about the branch only when the answer matters.
+func TestCloseGateAsksAboutChangesOnlyWhenNeeded(t *testing.T) {
+	asked := 0
+	ask := func() bool { asked++; return true }
+	if _, evidenceOnly := closeGate(fleet.Task{PRNumber: 7, PRURL: "u"}, acceptState{Structured: true}, ask); evidenceOnly || asked != 0 {
+		t.Fatalf("a task with a pull request: evidenceOnly %v, asked %d", evidenceOnly, asked)
+	}
+	if _, evidenceOnly := closeGate(fleet.Task{}, acceptState{}, ask); evidenceOnly || asked != 0 {
+		t.Fatalf("a task with no criteria: evidenceOnly %v, asked %d", evidenceOnly, asked)
+	}
+	if _, evidenceOnly := closeGate(fleet.Task{}, acceptState{Structured: true}, ask); !evidenceOnly || asked != 1 {
+		t.Fatalf("a task with criteria and no changes: evidenceOnly %v, asked %d", evidenceOnly, asked)
+	}
+}

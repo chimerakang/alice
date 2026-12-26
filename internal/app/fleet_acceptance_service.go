@@ -92,6 +92,12 @@ func (e *acceptGateError) Is(t error) bool { return t == errAcceptConflict }
 // Acceptance returns the folded state, after taking in any run's report not
 // yet recorded.
 func (f *FleetService) Acceptance(ctx context.Context, taskID string) (acceptState, error) {
+	return f.acceptanceFrom(ctx, taskID, func() ([]fleet.Event, error) { return f.taskEvents(ctx, taskID) })
+}
+
+// acceptanceFrom is Acceptance for a caller that may already hold the
+// task's events.
+func (f *FleetService) acceptanceFrom(ctx context.Context, taskID string, taskEvents func() ([]fleet.Event, error)) (acceptState, error) {
 	if f.Accept == nil {
 		return acceptState{ReportedRuns: map[int]bool{}}, nil
 	}
@@ -103,7 +109,7 @@ func (f *FleetService) Acceptance(ctx context.Context, taskID string) (acceptSta
 	if !st.Structured {
 		return st, nil
 	}
-	events, err := f.taskEvents(ctx, taskID)
+	events, err := taskEvents()
 	if err != nil {
 		return st, err
 	}
@@ -500,11 +506,17 @@ func (f *FleetService) noChanges(ctx context.Context, task fleet.Task) bool {
 		return false
 	}
 	d, err := f.Commander.TaskDiff(ctx, task.ID)
-	if err != nil {
+	return err == nil && diffIsEmpty(d)
+}
+
+// noChangesShared is noChanges for a page: it shares the read with the
+// other requests of the same view.
+func (f *FleetService) noChangesShared(ctx context.Context, task fleet.Task) bool {
+	if task.Shape != fleet.ShapeShip {
 		return false
 	}
-	_, _, _, ok := parseDiffStat(d.Stat)
-	return !ok && len(d.Untracked) == 0 && strings.TrimSpace(d.Patch) == ""
+	d, err := f.SharedDiff(ctx, task.ID)
+	return err == nil && diffIsEmpty(d)
 }
 
 // fleetNoChangesTTL is how long a list trusts what it learned about a branch
@@ -527,7 +539,7 @@ type fleetNoChangesEntry struct {
 // checkout, so the answer rarely moves; and it only decides which buttons a
 // list shows, since every command checks afresh.
 func (f *FleetService) noChangesRemembered(ctx context.Context, task fleet.Task) bool {
-	return f.rememberNoChanges(ctx, task, f.noChanges)
+	return f.rememberNoChanges(ctx, task, f.noChangesShared)
 }
 
 func (f *FleetService) rememberNoChanges(ctx context.Context, task fleet.Task, read func(context.Context, fleet.Task) bool) bool {
@@ -611,9 +623,16 @@ func (f *FleetService) CheckClose(ctx context.Context, taskID string) (acceptGat
 	if err != nil {
 		return acceptGate{}, false, err
 	}
-	evidenceOnly := task.PRNumber == 0 && st.Structured && f.noChanges(ctx, task)
+	gate, evidenceOnly := closeGate(task, st, func() bool { return f.noChanges(ctx, task) })
+	return gate, evidenceOnly, nil
+}
+
+// closeGate is the closing rule itself. noChanges is asked only when the
+// answer matters.
+func closeGate(task fleet.Task, st acceptState, noChanges func() bool) (acceptGate, bool) {
+	evidenceOnly := task.PRNumber == 0 && st.Structured && noChanges()
 	done := evidenceOnly || !task.TrustMode.NeedsRemote() || (task.PRNumber > 0 && task.PRURL != "")
-	return evaluateAcceptGate(st, done), evidenceOnly, nil
+	return evaluateAcceptGate(st, done), evidenceOnly
 }
 
 // Approve lands a task, once every required item is approved and the
