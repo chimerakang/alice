@@ -520,6 +520,7 @@
     "fleet_result_next_local": "The work is committed on local branch {branch} and not pushed. Approving fast-forwards the default branch.",
     "fleet_result_next_no_mistakes": "A pull request is open from branch {branch}. It merges only after you approve.",
     "fleet_result_next_direct_pr": "A pull request is open from branch {branch}. Review it on GitHub, or merge it here.",
+    "fleet_result_next_direct_pr_review": "A pull request is open from branch {branch}. The task is done once it is merged. Review it on GitHub; once the acceptance items are settled you can also merge it here.",
     "fleet_dv_verify_passed": "🧪 Checks passed: {passed}/{total} (run {run})",
     "fleet_dv_verify_failed": "🧪 Checks failed: {passed}/{total} passed (run {run})",
     "fleet_dv_verify_not_run": "🧪 Checks: not run yet for this run",

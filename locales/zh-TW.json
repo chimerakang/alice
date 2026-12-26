@@ -520,6 +520,7 @@
     "fleet_result_next_local": "變更已提交在本機分支 {branch}，尚未推送。核准後會快轉到預設分支。",
     "fleet_result_next_no_mistakes": "PR 已開在分支 {branch}，等你核准後才會合併。",
     "fleet_result_next_direct_pr": "PR 已開在分支 {branch}，可在 GitHub 審查，或直接在這裡合併。",
+    "fleet_result_next_direct_pr_review": "PR 已開在分支 {branch}，合併後這件任務才算完成。可在 GitHub 審查；驗收項目都確認後，也能直接在這裡合併。",
     "fleet_dv_verify_passed": "🧪 驗收通過：{passed}/{total}（第 {run} 輪）",
     "fleet_dv_verify_failed": "🧪 驗收失敗：{passed}/{total} 通過（第 {run} 輪）",
     "fleet_dv_verify_not_run": "🧪 驗收：本輪尚未執行",
