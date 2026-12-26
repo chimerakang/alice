@@ -631,7 +631,15 @@ func writeIssueAcceptance(sb *strings.Builder, in issueSyncInput, withItems bool
 // writeIssueReported lists what a scout's report said about each acceptance
 // item. Without a per-item report it falls back to the items the task was given.
 func writeIssueReported(sb *strings.Builder, in issueSyncInput) {
-	if len(in.Reported) == 0 {
+	reported := false
+	for _, item := range in.Reported {
+		if item.Report != "" && item.Report != acceptReportNone {
+			reported = true
+		}
+	}
+	// "Not mentioned" is a claim about a report that was read. With no item
+	// reported there is no such report to speak of.
+	if !reported {
 		var items []string
 		for _, item := range in.Items {
 			items = append(items, item.Text)

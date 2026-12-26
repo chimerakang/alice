@@ -278,7 +278,9 @@ func deliveryRuns(events []fleet.Event, checks []fleet.Verification) []deliveryR
 				Subtype string `json:"subtype"`
 				IsError bool   `json:"is_error"`
 			}
-			if len(runs) > 0 && json.Unmarshal(ev.Payload, &result) == nil && result.Subtype == "success" && !result.IsError {
+			// The Codex backend records a result only for a completed turn,
+			// and without a subtype.
+			if len(runs) > 0 && json.Unmarshal(ev.Payload, &result) == nil && (result.Subtype == "success" || result.Subtype == "") && !result.IsError {
 				r := &runs[len(runs)-1]
 				r.final = r.text
 			}

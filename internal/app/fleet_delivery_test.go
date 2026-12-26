@@ -242,3 +242,31 @@ func TestDelivery_ExternalMergeNeedsVerifiedTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestDeliveryRunsTakeCodexResultAsFinal(t *testing.T) {
+	text := map[string]string{"text": "the report"}
+	final := func(result map[string]any) string {
+		runs := deliveryRuns([]fleet.Event{
+			dvEvent(1, fleet.EventRunStarted, nil),
+			dvEvent(2, fleet.EventAgentText, text),
+			dvEvent(3, fleet.EventAgentResult, result),
+		}, nil)
+		if len(runs) != 1 {
+			t.Fatalf("runs: %+v", runs)
+		}
+		return runs[0].final
+	}
+	// What the Codex backend records for a completed turn.
+	if got := final(map[string]any{"backend": "codex", "input_tokens": 10, "output_tokens": 2}); got != "the report" {
+		t.Errorf("codex result: final = %q", got)
+	}
+	if got := final(map[string]any{"subtype": "success", "is_error": false}); got != "the report" {
+		t.Errorf("claude success: final = %q", got)
+	}
+	if got := final(map[string]any{"subtype": "error_max_turns", "is_error": true}); got != "" {
+		t.Errorf("claude error: final = %q", got)
+	}
+	if got := final(map[string]any{"is_error": true}); got != "" {
+		t.Errorf("error without subtype: final = %q", got)
+	}
+}
