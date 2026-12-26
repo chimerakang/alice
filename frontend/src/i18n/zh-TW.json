@@ -1084,6 +1084,7 @@
       "original_brief": "原始任務說明",
       "startup_recovered": "服務重啟後已自動續跑",
       "serial_wait": "串列模式：等 {{task}} 落地後才開工。",
+      "stale": "已等 {{count}} 天",
       "serial_wait_open": "查看那件任務",
       "startup_resume_capped": "已達重啟自動續跑上限，需要人工處理。",
       "back": "回到看板",

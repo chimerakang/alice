@@ -1085,6 +1085,7 @@
       "original_brief": "Original task brief",
       "startup_recovered": "Automatically resumed after a service restart",
       "serial_wait": "Serial project: starts once {{task}} has landed.",
+      "stale": "Waiting {{count}} day(s)",
       "serial_wait_open": "Open that task",
       "startup_resume_capped": "Automatic restart recovery limit reached. A decision is needed.",
       "back": "Back to the board",

@@ -111,6 +111,11 @@ function InboxItem({ task }: { task: FleetTask }) {
           {task.project_name || task.project_id} · {t(`fleet.shape.${task.shape}`)} · {t(`fleet.trust.${task.trust_mode}`)} ·{" "}
           {t("fleet.inbox.waiting", { time: formatDuration(waited) })} · {formatCost(task.cost_usd)}
         </span>
+        {!!task.stale_days && (
+          <span className="rounded border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-xs text-warning" data-testid="stale-marker">
+            {t("fleet.task.stale", { count: task.stale_days })}
+          </span>
+        )}
         <Link to={`/fleet/tasks/${task.id}`} className="ml-auto text-xs text-primary/80 hover:text-primary">
           {t("fleet.inbox.open")} →
         </Link>

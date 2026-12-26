@@ -60,6 +60,8 @@ export interface FleetTask {
  /** A queued ship task of a serial project: the task it waits on, and that task's issue. */
  waiting_on_task?: string;
  waiting_on_issue?: number;
+ /** Whole days the task has waited on the owner, once past the configured limit; 0 or absent otherwise. */
+ stale_days?: number;
   id: string;
   project_id: string;
   project_name: string;
