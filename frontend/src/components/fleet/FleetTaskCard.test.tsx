@@ -61,3 +61,32 @@ describe("a task that has waited on the owner too long", () => {
     expect(renderToStaticMarkup(<FleetTaskCard task={task({ status: "needs_decision" })} />)).not.toContain("stale-marker");
   });
 });
+
+describe("a task ended by something done outside the fleet", () => {
+  beforeAll(async () => {
+    await i18n.changeLanguage("zh-TW");
+  });
+
+  it("gets its own label and note when its issue was closed", () => {
+    const html = renderToStaticMarkup(
+      <FleetTaskCard task={task({ status: "cancelled", status_reason: "issue #9 was closed outside the fleet", ended_outside: "issue_closed" })} />,
+    );
+    expect(html).toContain("外部已結案");
+    expect(html).not.toContain("已取消");
+    expect(html.match(/ended-outside">([^<]*)</)?.[1]).toContain("在 Fleet 之外被關閉");
+    expect(html).not.toContain("was closed outside the fleet");
+  });
+
+  it("keeps the done label and adds a note when its pull request was merged", () => {
+    const html = renderToStaticMarkup(<FleetTaskCard task={task({ status: "done", ended_outside: "pr_merged" })} />);
+    expect(html).toContain(i18n.t("fleet.status.done"));
+    expect(html.match(/ended-outside">([^<]*)</)?.[1]).toContain("在 Fleet 之外被合併");
+  });
+
+  it("shows a task the owner cancelled as before", () => {
+    const html = renderToStaticMarkup(<FleetTaskCard task={task({ status: "cancelled", status_reason: "discarded by 42" })} />);
+    expect(html).toContain(i18n.t("fleet.status.cancelled"));
+    expect(html).toContain("discarded by 42");
+    expect(html).not.toContain("ended-outside");
+  });
+});

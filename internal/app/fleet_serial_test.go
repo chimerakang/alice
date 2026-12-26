@@ -117,3 +117,65 @@ func TestFleetStaleDays(t *testing.T) {
 		}
 	}
 }
+
+// A task the Reconciler ended is told apart from one the owner ended.
+func TestFleetEndedOutside(t *testing.T) {
+	ctx := context.Background()
+	e := newWebFleetEnv(t)
+	reconciled := func(to fleet.Status, reason string, steps ...fleet.Status) fleet.Task {
+		t.Helper()
+		task, err := e.svc.Store.CreateTask(ctx, fleet.NewTask{ProjectID: e.project.ID, Goal: "do it", Source: fleet.Source{Kind: fleet.SourceIssue, IssueNumber: 9}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range steps {
+			if _, err := e.svc.Store.Transition(ctx, task.ID, s, "step"); err != nil {
+				t.Fatalf("-> %s: %v", s, err)
+			}
+		}
+		if to != "" {
+			if _, err := e.svc.Store.AppendEvent(ctx, task.ID, fleet.EventReconciled, map[string]any{"from": steps[len(steps)-1], "to": to, "reason": reason}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := e.svc.Store.GetTask(ctx, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	finish := func(task fleet.Task, to fleet.Status, reason string) fleet.Task {
+		t.Helper()
+		got, err := e.svc.Store.Transition(ctx, task.ID, to, reason)
+		if err != nil {
+			t.Fatalf("-> %s: %v", to, err)
+		}
+		return got
+	}
+	waiting := []fleet.Status{fleet.StatusRunning, fleet.StatusVerifying, fleet.StatusReviewReady}
+
+	closed := finish(reconciled(fleet.StatusCancelled, "issue #9 was closed outside the fleet", waiting...), fleet.StatusCancelled, "issue #9 was closed outside the fleet")
+	merged := finish(reconciled(fleet.StatusDone, "pull request #7 was merged outside the fleet", waiting...), fleet.StatusDone, "pull request #7 was merged outside the fleet")
+	byOwner := finish(reconciled("", "", waiting...), fleet.StatusCancelled, "discarded by 42")
+	// Sent to needs_decision by the Reconciler, then discarded by the owner.
+	later := finish(reconciled(fleet.StatusNeedsDecision, "pull request #7 was closed without merging", append(waiting, fleet.StatusNeedsDecision)...), fleet.StatusCancelled, "discarded by 42")
+	stillWaiting := reconciled("", "", waiting...)
+
+	for _, c := range []struct {
+		name string
+		task fleet.Task
+		want string
+	}{
+		{"issue closed", closed, fleetEndedIssueClosed},
+		{"pull request merged", merged, fleetEndedPRMerged},
+		{"cancelled by the owner", byOwner, ""},
+		{"reconciled earlier, ended by the owner", later, ""},
+		{"not finished", stillWaiting, ""},
+	} {
+		for round := 1; round <= 2; round++ { // the second answer comes from the memo
+			if got := e.svc.endedOutside(ctx, c.task); got != c.want {
+				t.Errorf("%s (round %d): endedOutside = %q, want %q", c.name, round, got, c.want)
+			}
+		}
+	}
+}

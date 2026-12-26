@@ -23,6 +23,7 @@ import {
   isActive,
   parsePatch,
   runsFromEvents,
+  statusLabelKey,
   statusTone,
   taskElapsedMs,
   toolExecutionsFromEvents,
@@ -208,7 +209,7 @@ export default function FleetTaskPage() {
 
       <header className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <StatusBadge variant={statusTone(task.status)}>{t(`fleet.status.${task.status}`)}</StatusBadge>
+          <StatusBadge variant={statusTone(task.status)}>{t(statusLabelKey(task))}</StatusBadge>
           <LivenessDot liveness={task.liveness} withLabel />
           <span className="text-xs text-gray-500">
             {t(`fleet.shape.${task.shape}`)} · {task.project_name || task.project_id} · {t(`fleet.trust.${task.trust_mode}`)}
@@ -222,6 +223,11 @@ export default function FleetTaskPage() {
         {(task.startup_recovered || task.startup_resume_capped) && (
           <p className="text-xs text-gray-400">
             {t(task.startup_resume_capped ? "fleet.task.startup_resume_capped" : "fleet.task.startup_recovered")}
+          </p>
+        )}
+        {task.ended_outside && (
+          <p className="text-sm text-gray-300 break-words" data-testid="ended-outside">
+            {t(`fleet.task.ended_outside_${task.ended_outside}_note`)}
           </p>
         )}
         {task.status_reason && !needsDecision && <p className="text-sm text-gray-400 break-words">{task.status_reason}</p>}

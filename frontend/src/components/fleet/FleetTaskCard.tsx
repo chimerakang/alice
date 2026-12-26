@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Clock, Coins, GitPullRequest, Search, Ship } from "lucide-react";
 import StatusBadge from "@/components/StatusBadge";
 import LivenessDot from "@/components/fleet/LivenessDot";
-import { firstLine, formatCost, formatDuration, livenessStyle, statusTone, taskElapsedMs, waitingOnLabel } from "@/lib/fleet";
+import { firstLine, formatCost, formatDuration, livenessStyle, statusLabelKey, statusTone, taskElapsedMs, waitingOnLabel } from "@/lib/fleet";
 import { useNow } from "@/hooks/useNow";
 import type { FleetTask } from "@/types/fleet";
 
@@ -25,7 +25,7 @@ export default function FleetTaskCard({ task, showProject = true }: { task: Flee
     >
       <div className="flex items-center justify-between gap-2 mb-1.5">
         <StatusBadge variant={statusTone(task.status)} size="sm">
-          {t(`fleet.status.${task.status}`)}
+          {t(statusLabelKey(task))}
         </StatusBadge>
         <LivenessDot liveness={task.liveness} />
       </div>
@@ -39,8 +39,12 @@ export default function FleetTaskCard({ task, showProject = true }: { task: Flee
             {t(task.startup_resume_capped ? "fleet.task.startup_resume_capped" : "fleet.task.startup_recovered")}
           </p>
         )}
-        {task.status_reason && (
-        <p className="mt-1 text-xs text-gray-500 line-clamp-2 break-words">{firstLine(task.status_reason)}</p>
+        {task.ended_outside ? (
+        <p className="mt-1 text-xs text-gray-400 break-words" data-testid="ended-outside">
+          {t(`fleet.task.ended_outside_${task.ended_outside}_note`)}
+        </p>
+      ) : (
+        task.status_reason && <p className="mt-1 text-xs text-gray-500 line-clamp-2 break-words">{firstLine(task.status_reason)}</p>
       )}
       {!!task.stale_days && (
         <p className="mt-1 text-xs text-warning" data-testid="stale-marker">

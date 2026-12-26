@@ -483,6 +483,7 @@ func (wi *WebInterface) fleetListTasks(ctx context.Context, svc *FleetService, r
 		fleetActionsProto(entry, svc.TaskActionsForList(ctx, t))
 		fleetAnnotateSerialHold(ctx, svc.Store, entry, t)
 		entry.StaleDays = int32(svc.Config.staleDays(t, now))
+		entry.EndedOutside = svc.endedOutside(ctx, t)
 		out.Tasks = append(out.Tasks, entry)
 	}
 	return out, nil
@@ -499,7 +500,50 @@ func (wi *WebInterface) fleetTaskReply(ctx context.Context, svc *FleetService, t
 	fleetActionsProto(out, svc.TaskActions(ctx, task))
 	fleetAnnotateSerialHold(ctx, svc.Store, out, task)
 	out.StaleDays = int32(svc.Config.staleDays(task, time.Now()))
+	out.EndedOutside = svc.endedOutside(ctx, task)
 	return out
+}
+
+// Why a task ended outside the fleet, as the API names it.
+const (
+	fleetEndedIssueClosed = "issue_closed"
+	fleetEndedPRMerged    = "pr_merged"
+)
+
+// endedOutside says whether the Reconciler ended the task because of what
+// happened on GitHub, and what that was. Only a task whose present state is
+// the one the Reconciler gave it counts: one retried or decided on since is
+// the owner's again. done and cancelled are final, so the answer for such a
+// task is worked out once and kept.
+func (f *FleetService) endedOutside(ctx context.Context, task fleet.Task) string {
+	if f.Store == nil || (task.Status != fleet.StatusCancelled && task.Status != fleet.StatusDone) {
+		return ""
+	}
+	if kind, ok := f.endedOutsideSeen.Load(task.ID); ok {
+		return kind.(string)
+	}
+	ev, ok, err := f.Store.LastEvent(ctx, task.ID, fleet.EventReconciled)
+	if err != nil {
+		// Not kept: the next list asks again.
+		return ""
+	}
+	kind := ""
+	if ok {
+		var applied struct {
+			To     fleet.Status `json:"to"`
+			Reason string       `json:"reason"`
+		}
+		if json.Unmarshal(ev.Payload, &applied) == nil && applied.To == task.Status && applied.Reason == task.StatusReason {
+			switch task.Status {
+			case fleet.StatusCancelled:
+				kind = fleetEndedIssueClosed
+			case fleet.StatusDone:
+				kind = fleetEndedPRMerged
+			}
+		}
+	}
+	f.endedOutsideSeen.Store(task.ID, kind)
+	return kind
 }
 
 // defaultFleetStaleAfterDays is the wait after which a task is marked stale
