@@ -18,6 +18,7 @@ import {
   type GitHubKind,
 } from "@/lib/fleetForms";
 import { useFleetStore } from "@/stores/fleetStore";
+import type { TFunction } from "i18next";
 import type { FleetGitHubStatus, FleetIssue, FleetMilestone, FleetProject, FleetShape } from "@/types/fleet";
 
 type Mode = DispatchMode;
@@ -39,6 +40,15 @@ interface IssueList {
  * Dispatches tasks: one described in words, several at once (one per line),
  * or picked from the project's open GitHub issues.
  */
+
+/** Words a dispatch the server refused; one it gave a code for gets its own sentence. */
+export function dispatchRefusal(err: unknown, t: TFunction): string {
+  const message = err instanceof Error ? err.message : String(err);
+  if (!(err instanceof FleetApiError)) return message;
+  if (err.code === "no_verify_commands") return t("fleet.dispatch.error_no_verify_commands");
+  if (err.code === "dependency_open") return t("fleet.dispatch.error_dependency_open", { detail: message });
+  return message;
+}
 export default function FleetDispatchForm({ projects, defaultProject = "", onClose }: Props) {
   const { t } = useTranslation();
   const putTask = useFleetStore((s) => s.putTask);
@@ -197,8 +207,7 @@ export default function FleetDispatchForm({ projects, defaultProject = "", onClo
           return;
         }
         const label = req.issue ? `#${req.issue}` : (req.goal ?? "").slice(0, 60);
-        const refused = err instanceof FleetApiError && err.code === "no_verify_commands";
-        failed.push(`${label}: ${refused ? t("fleet.dispatch.error_no_verify_commands") : err instanceof Error ? err.message : String(err)}`);
+        failed.push(`${label}: ${dispatchRefusal(err, t)}`);
       }
     }
     setBusy(false);

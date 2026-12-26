@@ -973,6 +973,7 @@
       "error_too_many": "At most {{max}} tasks can be dispatched at once.",
       "no_verify_warning": "This project has no verify commands, so finished ship tasks are not checked.",
       "error_no_verify_commands": "Not dispatched: the project has no verify commands. Add them in project settings first, or dispatch a scout instead.",
+      "error_dependency_open": "Not dispatched: the issue says it depends on issues that are still open ({{detail}}). Dispatch it once they are done, or remove that line from the issue body. A scout is not held by this.",
       "github_section": "GitHub",
       "github_create_issue": "Create GitHub issue from this task",
       "github_no_remote": "No GitHub remote configured for this project.",

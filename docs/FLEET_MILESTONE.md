@@ -27,6 +27,8 @@
 
 `config.json` 的 `fleet.milestone`（範例見 `config.example.json`）：`dependency_markers`、`blocked_labels`、`exclude_labels`、`reconcile_seconds`。
 
+`dependency_markers` 也用在批次之外的單筆派工：issue 內文以這些標記標明相依的 issue 還開著時，`/ship #<issue>` 和看板派工都不會建立交付任務，並回覆在等哪幾張。相依的 issue 關閉後再派即可；調查任務（scout）不受此限。
+
 ## 尚未包含
 
 自動合併與結案 (#241)、外部阻礙回報與接續 (#242)、完工判定與 tag (#243)。目前也沒有 dashboard 頁面。

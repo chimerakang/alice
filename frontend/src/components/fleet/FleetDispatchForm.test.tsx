@@ -37,7 +37,7 @@ vi.mock("react-router-dom", () => ({
   ),
 }));
 
-import FleetDispatchForm from "./FleetDispatchForm";
+import FleetDispatchForm, { dispatchRefusal } from "./FleetDispatchForm";
 import { FleetApiError } from "@/lib/fleetApi";
 
 let container: HTMLDivElement;
@@ -204,5 +204,22 @@ describe("FleetDispatchForm when a ship task becomes a scout", () => {
     await submitGoal();
     expect(note()).toBeNull();
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("dispatchRefusal", () => {
+  const refuse = (message: string, code: string) =>
+    new (FleetApiError as unknown as new (message: string, code: string) => Error)(message, code);
+
+  it("says which issues a refused dispatch waits on", () => {
+    const text = dispatchRefusal(refuse("#12 waits on #10, #11", "dependency_open"), i18n.t.bind(i18n));
+    expect(text).toContain("#12 waits on #10, #11");
+    expect(text).not.toBe("#12 waits on #10, #11");
+    expect(text).not.toContain("error_dependency_open");
+  });
+
+  it("keeps the server's message for a refusal it has no sentence for", () => {
+    expect(dispatchRefusal(refuse("issue is busy", "conflict"), i18n.t.bind(i18n))).toBe("issue is busy");
+    expect(dispatchRefusal(new Error("network down"), i18n.t.bind(i18n))).toBe("network down");
   });
 });

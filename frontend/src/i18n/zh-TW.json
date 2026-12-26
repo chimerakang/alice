@@ -973,6 +973,7 @@
       "error_too_many": "一次最多派發 {{max}} 個任務。",
       "no_verify_warning": "這個專案沒有設定驗收指令，交付任務做完後不會被自動檢查。",
       "error_no_verify_commands": "專案沒有設定驗收指令，沒有派工。請先到專案管理填入驗收指令，或改派調查任務。",
+      "error_dependency_open": "沒有派工：這張 issue 的內文標明相依的 issue 還沒關閉（{{detail}}）。等它們完成後再派，或把內文裡的相依標記拿掉；調查任務不受這個限制。",
       "github_section": "GitHub",
       "github_create_issue": "從此任務建立 GitHub issue",
       "github_no_remote": "此專案未設定 GitHub remote。",

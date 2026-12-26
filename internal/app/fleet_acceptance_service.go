@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -225,6 +226,11 @@ func (f *FleetService) DispatchIssue(ctx context.Context, actor fleet.Actor, req
 			}
 		}
 	}
+	if req.Shape == "" || req.Shape == fleet.ShapeShip {
+		if err := f.checkIssueDependencies(ctx, project, req.Issue, issue); err != nil {
+			return fleet.Task{}, err
+		}
+	}
 	busy, err := f.Store.ListTasks(ctx, fleet.TaskFilter{ProjectID: req.ProjectID, Statuses: []fleet.Status{
 		fleet.StatusQueued, fleet.StatusRunning, fleet.StatusVerifying, fleet.StatusReviewReady, fleet.StatusNeedsDecision,
 	}})
@@ -260,6 +266,57 @@ func (f *FleetService) DispatchIssue(ctx context.Context, actor fleet.Actor, req
 	}
 	f.Scheduler.Kick()
 	return task, nil
+}
+
+// errIssueDependencyOpen is what a refused dispatch matches when the issue
+// says it depends on issues that are still open.
+var errIssueDependencyOpen = errors.New("fleet: issue depends on open issues")
+
+// issueDependencyError names the open issues a dispatch waits on.
+type issueDependencyError struct {
+	Issue   int
+	Waiting []int
+}
+
+func (e *issueDependencyError) Error() string {
+	return fmt.Sprintf("#%d waits on %s", e.Issue, issueRefs(e.Waiting))
+}
+
+func (e *issueDependencyError) Is(target error) bool { return target == errIssueDependencyOpen }
+
+// issueRefs writes issue numbers as "#1, #2".
+func issueRefs(numbers []int) string {
+	refs := make([]string, len(numbers))
+	for i, n := range numbers {
+		refs[i] = "#" + strconv.Itoa(n)
+	}
+	return strings.Join(refs, ", ")
+}
+
+// checkIssueDependencies refuses a ship task for an issue whose body says it
+// depends on issues that are still open: the task would start from a base
+// without their work. The body's lines are read as a milestone batch reads
+// them (see fleetMilestoneConfig.DependencyMarkers), so a single dispatch
+// and a batch agree on what waits. A dependency closed for any reason no
+// longer holds the issue: nothing more will come from it.
+func (f *FleetService) checkIssueDependencies(ctx context.Context, project fleet.Project, number int, issue *ghissue.IssueContext) error {
+	var waiting []int
+	for _, dep := range parseDependencies(issue.Body, f.Config.Milestone.withDefaults().DependencyMarkers) {
+		if dep == number {
+			continue
+		}
+		other, err := f.issueFetcher().Fetch(ctx, project.RepoPath, dep)
+		if err != nil {
+			return fmt.Errorf("fleet: read #%d, which #%d depends on: %w", dep, number, err)
+		}
+		if !strings.EqualFold(strings.TrimSpace(other.State), "closed") {
+			waiting = append(waiting, dep)
+		}
+	}
+	if len(waiting) > 0 {
+		return &issueDependencyError{Issue: number, Waiting: waiting}
+	}
+	return nil
 }
 
 // fleetEventDispatchRerouted records a task queued in another shape than the

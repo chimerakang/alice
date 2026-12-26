@@ -204,6 +204,9 @@ func fleetErrorStatus(err error) (int, string) {
 	case errors.Is(err, fleet.ErrNoVerifyCommands):
 		// Its own code, so the dashboard can say where to set them.
 		return http.StatusConflict, "no_verify_commands"
+	case errors.Is(err, errIssueDependencyOpen):
+		// Its own code, so the dashboard can say what the issue waits on.
+		return http.StatusConflict, "dependency_open"
 	case errors.Is(err, errTasksNoGitHubRepo):
 		return http.StatusConflict, "no_github_repo"
 	case errors.Is(err, errTasksGitHubAuthRequired):
