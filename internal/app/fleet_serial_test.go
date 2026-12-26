@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/chimerakang/alice-core/fleet"
 )
@@ -84,5 +85,35 @@ func TestFleetSerialProjectOverTheAPI(t *testing.T) {
 	}
 	if w := waiting()[second.ID]; w[0] != "" {
 		t.Errorf("nothing is held once the project is not serial: %v", w)
+	}
+}
+
+func TestFleetStaleDays(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	waited := func(status fleet.Status, d time.Duration) fleet.Task {
+		return fleet.Task{Status: status, UpdatedAt: now.Add(-d)}
+	}
+	day := 24 * time.Hour
+	cases := []struct {
+		name string
+		cfg  FleetConfig
+		task fleet.Task
+		want int
+	}{
+		{"default limit, just under", FleetConfig{}, waited(fleet.StatusReviewReady, 7*day-time.Minute), 0},
+		{"default limit, reached", FleetConfig{}, waited(fleet.StatusReviewReady, 7*day), 7},
+		{"needs_decision counts too", FleetConfig{}, waited(fleet.StatusNeedsDecision, 30*day+5*time.Hour), 30},
+		{"configured limit", FleetConfig{StaleAfterDays: 2}, waited(fleet.StatusReviewReady, 3*day), 3},
+		{"configured limit not reached", FleetConfig{StaleAfterDays: 10}, waited(fleet.StatusReviewReady, 9*day), 0},
+		{"turned off", FleetConfig{StaleAfterDays: -1}, waited(fleet.StatusNeedsDecision, 90*day), 0},
+		{"a running task is not waiting on the owner", FleetConfig{}, waited(fleet.StatusRunning, 30*day), 0},
+		{"a queued task is not waiting on the owner", FleetConfig{}, waited(fleet.StatusQueued, 30*day), 0},
+		{"a finished task is not waiting", FleetConfig{}, waited(fleet.StatusDone, 30*day), 0},
+		{"no timestamp", FleetConfig{}, fleet.Task{Status: fleet.StatusReviewReady}, 0},
+	}
+	for _, c := range cases {
+		if got := c.cfg.staleDays(c.task, now); got != c.want {
+			t.Errorf("%s: staleDays = %d, want %d", c.name, got, c.want)
+		}
 	}
 }

@@ -105,6 +105,7 @@
     "require_verify_commands": false,
     "direct_pr_done_on_merge": false,
     "reconcile_interval_minutes": 10,
+    "stale_after_days": 7,
     "research_labels": ["research"],
     "research_title_markers": ["[Research]"],
     "dashboard_url": "",

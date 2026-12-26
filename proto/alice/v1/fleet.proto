@@ -118,6 +118,9 @@ message FleetTask {
   // task it waits on, and that task's issue number when it has one.
   string waiting_on_task = 38;
   int32 waiting_on_issue = 39;
+  // Whole days a review_ready or needs_decision task has waited on the
+  // owner, set once that reaches fleet.stale_after_days; zero otherwise.
+  int32 stale_days = 40;
 }
 
 // FleetBlockedAction is a command that cannot be carried out right now.

@@ -475,12 +475,14 @@ func (wi *WebInterface) fleetListTasks(ctx context.Context, svc *FleetService, r
 	}
 	names := fleetProjectNames(ctx, svc)
 	out := &alicev1.FleetTaskList{}
+	now := time.Now()
 	for _, t := range tasks {
 		entry := fleetTaskProto(t, names[t.ProjectID])
 		entry.StartupRecovered, entry.StartupResumeCapped = fleetStartupResumeState(ctx, svc.Store, t)
 		fleetAnnotateModel(ctx, svc, entry, t)
 		fleetActionsProto(entry, svc.TaskActionsForList(ctx, t))
 		fleetAnnotateSerialHold(ctx, svc.Store, entry, t)
+		entry.StaleDays = int32(svc.Config.staleDays(t, now))
 		out.Tasks = append(out.Tasks, entry)
 	}
 	return out, nil
@@ -496,7 +498,31 @@ func (wi *WebInterface) fleetTaskReply(ctx context.Context, svc *FleetService, t
 	fleetAnnotateModel(ctx, svc, out, task)
 	fleetActionsProto(out, svc.TaskActions(ctx, task))
 	fleetAnnotateSerialHold(ctx, svc.Store, out, task)
+	out.StaleDays = int32(svc.Config.staleDays(task, time.Now()))
 	return out
+}
+
+// defaultFleetStaleAfterDays is the wait after which a task is marked stale
+// when fleet.stale_after_days is not set.
+const defaultFleetStaleAfterDays = 7
+
+// staleDays is how many whole days the task has waited on the owner, when
+// that is at least the configured limit, and zero otherwise. A task waits
+// from its last change of state: UpdatedAt moves when it becomes
+// review_ready or needs_decision and stands still while nobody acts.
+func (c FleetConfig) staleDays(task fleet.Task, now time.Time) int {
+	limit := c.StaleAfterDays
+	if limit == 0 {
+		limit = defaultFleetStaleAfterDays
+	}
+	if limit < 0 || (task.Status != fleet.StatusReviewReady && task.Status != fleet.StatusNeedsDecision) || task.UpdatedAt.IsZero() {
+		return 0
+	}
+	days := int(now.Sub(task.UpdatedAt) / (24 * time.Hour))
+	if days < limit {
+		return 0
+	}
+	return days
 }
 
 func (wi *WebInterface) fleetGetTask(ctx context.Context, svc *FleetService, r *http.Request) (proto.Message, error) {

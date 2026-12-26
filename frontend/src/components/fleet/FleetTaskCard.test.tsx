@@ -45,3 +45,19 @@ describe("a task held in a serial project", () => {
     expect(renderToStaticMarkup(<FleetTaskCard task={task({})} />)).not.toContain("serial-wait");
   });
 });
+
+describe("a task that has waited on the owner too long", () => {
+  beforeAll(async () => {
+    await i18n.changeLanguage("zh-TW");
+  });
+
+  it("says how many days", () => {
+    const html = renderToStaticMarkup(<FleetTaskCard task={task({ status: "needs_decision", stale_days: 30 })} />);
+    expect(html.match(/stale-marker">([^<]*)</)?.[1]).toBe("已等 30 天");
+  });
+
+  it("shows nothing below the limit", () => {
+    expect(renderToStaticMarkup(<FleetTaskCard task={task({ status: "needs_decision", stale_days: 0 })} />)).not.toContain("stale-marker");
+    expect(renderToStaticMarkup(<FleetTaskCard task={task({ status: "needs_decision" })} />)).not.toContain("stale-marker");
+  });
+});

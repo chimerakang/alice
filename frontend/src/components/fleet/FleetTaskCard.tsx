@@ -42,6 +42,11 @@ export default function FleetTaskCard({ task, showProject = true }: { task: Flee
         {task.status_reason && (
         <p className="mt-1 text-xs text-gray-500 line-clamp-2 break-words">{firstLine(task.status_reason)}</p>
       )}
+      {!!task.stale_days && (
+        <p className="mt-1 text-xs text-warning" data-testid="stale-marker">
+          {t("fleet.task.stale", { count: task.stale_days })}
+        </p>
+      )}
       {task.waiting_on_task && (
         <p className="mt-1 text-xs text-warning break-words" data-testid="serial-wait">
           {t("fleet.task.serial_wait", { task: waitingOnLabel(task) })}

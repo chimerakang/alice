@@ -86,6 +86,11 @@ type FleetConfig struct {
 	// finished outside the fleet leaves the inbox. Zero uses the fleet's
 	// default; a negative value turns it off.
 	ReconcileIntervalMinutes int `json:"reconcile_interval_minutes"`
+	// StaleAfterDays is how many days a task may wait on the owner
+	// (review_ready or needs_decision) before lists mark it as waiting too
+	// long. Zero uses defaultFleetStaleAfterDays; a negative value turns the
+	// mark off.
+	StaleAfterDays int `json:"stale_after_days"`
 	// ResearchLabels and ResearchTitleMarkers mark an issue as research: one
 	// that asks for findings, not for a change to deliver. A ship task
 	// dispatched for such an issue becomes a scout task, and a milestone
