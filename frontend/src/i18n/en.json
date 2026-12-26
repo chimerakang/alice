@@ -943,7 +943,10 @@
     "token": {
       "placeholder": "API token",
       "save": "Save token",
-      "hint": "This Alice has a web_api_token set, and commands need it. The token is kept in this browser only. After saving, press the button again."
+      "hint": "This Alice has a web_api_token set, and commands need it. The token is kept in this browser only. After saving, press the button again.",
+      "needed": "This Alice has a web_api_token set, and the buttons on this page need it. Enter it first. The token is kept in this browser only.",
+      "wrong": "The token saved in this browser is wrong, so the buttons on this page will be refused. Enter it again.",
+      "checking": "Checking…"
     },
     "dispatch": {
       "title": "Dispatch tasks",
@@ -968,6 +971,11 @@
       "error_empty": "There is nothing to dispatch.",
       "error_budget": "The budget must be an amount above 0.",
       "error_too_many": "At most {{max}} tasks can be dispatched at once.",
+      "no_verify_warning": "This project has no verify commands, so finished ship tasks are not checked.",
+      "error_no_verify_commands": "Not dispatched: the project has no verify commands. Add them in project settings first, or dispatch a scout instead.",
+      "error_dependency_open": "Not dispatched: the issue says it depends on issues that are still open ({{detail}}). Dispatch it once they are done, or remove that line from the issue body. A scout is not held by this.",
+      "error_repeat_no_output": "Not dispatched: the last ship task for this issue finished with no change at all ({{detail}}). The same task again is likely to end the same way; look at that task's record first, or dispatch a scout.",
+      "repeat_anyway": "Dispatch anyway ({{count}})",
       "github_section": "GitHub",
       "github_create_issue": "Create GitHub issue from this task",
       "github_no_remote": "No GitHub remote configured for this project.",
@@ -976,6 +984,7 @@
       "github_epic_label": "Epic",
       "github_epic_placeholder": "Pick an epic to add this issue to",
       "github_issue_created": "GitHub issue #{{number}} created.",
+      "rerouted_scout": "{{issues}} is marked as research, so a scout task was dispatched instead. It will not change any code. If it does call for a code change, remove the issue's research label or the [Research] marker in its title and dispatch again.",
       "github_epic_warning": "Warning: {{message}}",
       "github_kind_issue": "Ordinary issue (dispatched as a task)",
       "github_kind_epic": "Epic (planning container, no task)",
@@ -1007,7 +1016,12 @@
     "model_choice": {
       "manual": "Chosen by you",
       "commander": "Chosen by the commander: {{tier}} — {{reason}}",
-      "tier": { "fast": "fast", "smart": "smart", "deep": "deep", "flagship": "flagship" },
+      "tier": {
+        "fast": "fast",
+        "smart": "smart",
+        "deep": "deep",
+        "flagship": "flagship"
+      },
       "reason": {
         "label": "issue label {{detail}}",
         "complexity": "task text matched {{detail}}",
@@ -1070,6 +1084,12 @@
     "task": {
       "original_brief": "Original task brief",
       "startup_recovered": "Automatically resumed after a service restart",
+      "serial_wait": "Serial project: starts once {{task}} has landed.",
+      "stale": "Waiting {{count}} day(s)",
+      "ended_outside_issue_closed": "Closed outside",
+      "ended_outside_issue_closed_note": "The issue was closed outside the fleet, so the task ended without delivering.",
+      "ended_outside_pr_merged_note": "The task's pull request was merged outside the fleet, so the task is done.",
+      "serial_wait_open": "Open that task",
       "startup_resume_capped": "Automatic restart recovery limit reached. A decision is needed.",
       "back": "Back to the board",
       "not_found": "Task {{id}} was not found.",
@@ -1090,14 +1110,18 @@
       "open_project_settings": "Set them in project settings",
       "attempt": "round {{n}}",
       "exit_code": "exit {{code}}",
-      "timed_out": "timed out"
+      "timed_out": "timed out",
+      "events_failed": "Could not load the events: {{error}}"
     },
     "inbox": {
       "title": "Decision inbox",
       "subtitle": "Everything waiting on you, with what you need to decide, right here.",
       "empty": "Nothing is waiting on you.",
       "waiting": "waiting {{time}}",
-      "open": "Details"
+      "open": "Details",
+      "context_failed": "Could not load this task's details: {{error}}",
+      "context_retry": "Try again",
+      "context_empty": "The agent left no message."
     },
     "projects": {
       "title": "Projects",
@@ -1105,6 +1129,9 @@
       "path_placeholder": "/path/to/repository",
       "register": "Register",
       "register_hint": "The path must be a git repository on the machine Alice runs on. A project can also be registered with /project in a Telegram topic.",
+      "no_verify_warning": "No verify commands are set: finished ship tasks are not checked, and the issue's acceptance items are not ticked. Once require_verify_commands is on, ship tasks for this project are refused. Add the commands below and save.",
+      "no_verify_badge": "No verify commands",
+      "no_verify_summary": "{{count}} projects have no verify commands:",
       "empty": "No projects are registered yet.",
       "branch": "Default branch",
       "remote": "Remote",
@@ -1116,6 +1143,9 @@
       "default_branch": "Target branch",
       "branch_prefix": "Task branch prefix",
       "default_branch_help": "Only applies to tasks started after the change.",
+      "serial": "Serial: do not start the next ship task until the one before it has landed",
+      "serial_help": "When on, no queued ship task of this project starts while one is in review or needs a decision; it goes on once that one is approved, cancelled or discarded. Scouts are not affected. A task left waiting holds the whole project.",
+      "serial_direct_pr": "Note: in direct-pr mode a task is done once its pull request is open, so the next one starts before the merge; turn on direct_pr_done_on_merge to wait for it.",
       "max_concurrent": "Max concurrent",
       "task_budget": "Per-task budget (USD)",
       "daily_budget": "Daily budget (USD)",

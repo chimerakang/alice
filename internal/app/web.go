@@ -93,6 +93,7 @@ func (wi *WebInterface) CreateRouter() http.Handler {
 
 	// SPA fallback: serve index.html for all non-API routes (React Router handles client-side routing)
 	mux.HandleFunc("/", wi.handleSPAFallback)
+	mux.HandleFunc(debugGoroutinesPath, wi.handleDebugGoroutines)
 
 	// API endpoints
 	mux.HandleFunc("/api/health", wi.handleHealth)
@@ -1045,9 +1046,17 @@ func (wi *WebInterface) handleRuntimeEvents(w http.ResponseWriter, r *http.Reque
 
 // handleUnifiedTasks returns task-centric execution graphs from the transitional
 // #114 schema: tasks -> sub_tasks -> tool_events/artifacts/reviews.
+// unifiedTasksTimeout is how long the task list may take to answer.
+const unifiedTasksTimeout = 60 * time.Second
+
 func (wi *WebInterface) handleUnifiedTasks(w http.ResponseWriter, r *http.Request) {
 	wi.handleWithRecovery(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		// Each task brings its sub-tasks and reviews, so a page is a
+		// large body. On a busy host that outlasts the
+		// server's write timeout, which closes the connection with no
+		// reply at all: the dashboard's proxy reports that as a 502.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(unifiedTasksTimeout))
 
 		if globalStorage == nil {
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -1250,6 +1259,10 @@ func (wi *WebInterface) handleQualityStats(w http.ResponseWriter, r *http.Reques
 	})(w, r)
 }
 
+// unifiedTaskViewSummary is the "view" a list or chart asks /api/tasks for
+// when it shows many tasks and none of them in full.
+const unifiedTaskViewSummary = "summary"
+
 func parseUnifiedTaskQuery(r *http.Request) (UnifiedTaskQuery, error) {
 	query := UnifiedTaskQuery{
 		Limit:      parsePositiveIntQuery(r, "limit", 100),
@@ -1257,6 +1270,7 @@ func parseUnifiedTaskQuery(r *http.Request) (UnifiedTaskQuery, error) {
 		ID:         r.URL.Query().Get("task_id"),
 		ProjectDir: r.URL.Query().Get("project_dir"),
 		Status:     r.URL.Query().Get("status"),
+		Summary:    r.URL.Query().Get("view") == unifiedTaskViewSummary,
 	}
 	if hasReview := r.URL.Query().Get("has_review"); hasReview != "" {
 		switch strings.ToLower(strings.TrimSpace(hasReview)) {

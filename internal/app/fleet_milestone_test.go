@@ -451,7 +451,7 @@ func TestMilestoneSummaryAndLocales(t *testing.T) {
 		want = append(want, "fleet_batch_state_"+s)
 	}
 	for _, r := range []string{reasonEpic, reasonLabel, reasonDependency, reasonDependencyClosed, reasonCycle, reasonCancelled, reasonAwaitingMerge,
-		reasonTargetChanged, reasonTargetMismatch, reasonNeedsDetail, reasonDispatchFailed, "not_planned", "duplicate",
+		reasonTargetChanged, reasonTargetMismatch, reasonNeedsDetail, reasonDispatchFailed, reasonNoVerifyCommands, reasonResearch, "not_planned", "duplicate",
 		string(fleet.StatusReviewReady), string(fleet.StatusNeedsDecision), string(fleet.StatusFailed)} {
 		want = append(want, "fleet_batch_reason_"+r)
 	}

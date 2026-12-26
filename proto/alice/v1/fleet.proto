@@ -44,6 +44,9 @@ message FleetProject {
   google.protobuf.Timestamp updated_at = 13;
   // True when the project has a git remote (GitHub issue creation may be available).
   bool github_available = 14;
+  // True when the project's ship tasks wait for each other's result: while one
+  // is review_ready or needs_decision, no queued ship task of it starts.
+  bool serial = 15;
 }
 
 message FleetProjectList {
@@ -111,6 +114,18 @@ message FleetTask {
   // Commands the task's status would usually offer but that are not
   // possible now, each with the reason.
   repeated FleetBlockedAction blocked_actions = 37;
+  // Set on a queued ship task of a serial project that is held back: the
+  // task it waits on, and that task's issue number when it has one.
+  string waiting_on_task = 38;
+  int32 waiting_on_issue = 39;
+  // Whole days a review_ready or needs_decision task has waited on the
+  // owner, set once that reaches fleet.stale_after_days; zero otherwise.
+  int32 stale_days = 40;
+  // Set when the task reached its final state because of something done on
+  // GitHub outside the fleet: "issue_closed" for a task cancelled because its
+  // issue was closed, "pr_merged" for one finished because its pull request
+  // was merged. Empty otherwise.
+  string ended_outside = 41;
 }
 
 // FleetBlockedAction is a command that cannot be carried out right now.
@@ -430,6 +445,10 @@ message FleetDispatchRequest {
   // An existing epic issue number to append the new issue to. Only used when
   // create_issue is true.
   int32 epic_issue = 10;
+  // Dispatches a ship task for an issue even though the last ship task for
+  // it delivered nothing. Without it such a dispatch is refused with the
+  // code repeat_no_output.
+  bool confirm_repeat = 11;
 }
 
 // Body of POST /api/fleet/epics: creates an epic issue on GitHub. No task is
@@ -489,6 +508,8 @@ message FleetProjectRequest {
   string default_branch = 7;
   // Empty on update keeps the existing prefix.
   string branch_prefix = 8;
+  // See FleetProject.serial. Left out, it is false.
+  bool serial = 9;
 }
 
 // An open GitHub issue of a project, as offered for dispatch.

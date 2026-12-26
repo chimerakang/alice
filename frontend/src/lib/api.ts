@@ -79,10 +79,10 @@ export function unifiedTaskToDecision(task: UnifiedTask): DecisionLog {
   const primarySubTask = task.sub_tasks?.[0];
   const toolCalls = (task.sub_tasks || []).flatMap((subTask) =>
     (subTask.tool_events || []).map((event) => ({
-      id: String(event.id ?? `${event.sub_task_id}:${event.tool_name}:${event.ts}`),
+      id: String(event.id ?? `${event.sub_task_id ?? subTask.id}:${event.tool_name}:${event.ts}`),
       timestamp: event.ts,
       tool_name: event.tool_name,
-      input: parseJSONRecord(event.input_json),
+      input: parseJSONRecord(event.input_json ?? ""),
       status: mapUnifiedStatus(event.status),
       duration_ms: 0,
       chat_id: task.chat_id,
@@ -158,6 +158,18 @@ export interface TimeRangeQuery {
   source?: string;    // "telegram" | "terminal" | "vscode" | "all"
 }
 
+/**
+ * What to ask /api/tasks for. A page that lists or charts many tasks asks for
+ * view "summary": the goal, descriptions and results cut short, and no tool
+ * inputs. A full page of 2000 tasks is over a hundred megabytes.
+ */
+export type UnifiedTaskParams = TimeRangeQuery & {
+  projectDir?: string;
+  status?: string;
+  taskId?: string;
+  view?: "summary";
+};
+
 // ========== Health & Stats ==========
 
 export const api = {
@@ -186,8 +198,8 @@ export const api = {
     }>("/api/tools/executions"),
 
   /** Get task-centric execution graphs from the unified #114 schema */
-  getUnifiedTasks: (params: TimeRangeQuery & { projectDir?: string; status?: string } = {}) => {
-    const { limit = 100, offset = 0, startTime, endTime, projectDir, status } = params;
+  getUnifiedTasks: (params: UnifiedTaskParams = {}) => {
+    const { limit = 100, offset = 0, startTime, endTime, projectDir, status, taskId, view } = params;
     const qs = buildQuery({
       limit,
       offset,
@@ -195,6 +207,8 @@ export const api = {
       end_time: endTime,
       project_dir: projectDir,
       status,
+      task_id: taskId,
+      view,
     });
     return fetchJson<{ tasks?: UnifiedTask[]; total?: number; timestamp: string }>(
       `/api/tasks${qs}`
@@ -202,7 +216,7 @@ export const api = {
   },
 
   /** Compatibility view for existing dashboard widgets while storage migrates to tasks. */
-  getTaskDecisions: async (params: TimeRangeQuery & { projectDir?: string; status?: string } = {}) => {
+  getTaskDecisions: async (params: UnifiedTaskParams = {}) => {
     const res = await api.getUnifiedTasks(params);
     return {
       decisions: unifiedTasksToDecisions(res.tasks),

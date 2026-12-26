@@ -350,7 +350,11 @@ func fleetIssueText(ctx context.Context, svc *FleetService, projectID string, nu
 // fleetCommanderDispatch queues a task like Commander.Dispatch, first
 // letting the commander choose the model when none was given, and records the
 // choice on the task. A model named in the request is used as is.
-func fleetCommanderDispatch(ctx context.Context, svc *FleetService, actor fleet.Actor, req fleet.DispatchRequest) (fleet.Task, error) {
+func fleetCommanderDispatch(ctx context.Context, svc *FleetService, actor fleet.Actor, req fleet.DispatchRequest, confirm ...fleetDispatchOptions) (fleet.Task, error) {
+	var opts fleetDispatchOptions
+	if len(confirm) > 0 {
+		opts = confirm[0]
+	}
 	req.Model = strings.TrimSpace(req.Model)
 	var choice *fleetModelChoice
 	fixedCodexScout := req.Shape == fleet.ShapeScout && strings.EqualFold(strings.TrimSpace(svc.Config.ScoutBackend), fleetBackendCodex)
@@ -364,11 +368,12 @@ func fleetCommanderDispatch(ctx context.Context, svc *FleetService, actor fleet.
 			choice, req.Model = &c, c.Model
 		}
 	}
-	task, err := svc.DispatchIssue(ctx, actor, req)
+	task, err := svc.DispatchIssueWith(ctx, actor, req, opts)
 	if err != nil {
 		return task, err
 	}
-	if choice != nil {
+	// A rerouted task may have dropped the model chosen for it.
+	if choice != nil && task.Model == choice.Model {
 		svc.recordEvent(ctx, task.ID, fleetEventModelSelected, choice)
 	}
 

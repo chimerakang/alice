@@ -130,6 +130,9 @@ const (
 	issueStagePRClosed         = "pr_closed"
 	issueStageProblem          = "problem"
 	issueStageCancelled        = "cancelled"
+	// issueStageReport is a finished scout task: it leaves a report and no
+	// change, so nothing about merging applies to it.
+	issueStageReport = "report"
 )
 
 func (s *FleetIssueSync) interval() time.Duration {
@@ -362,6 +365,8 @@ type issueSyncInput struct {
 
 	Authorized bool
 	Acceptance *acceptGate
+	// Reported are the acceptance items as a scout's report left them.
+	Reported []acceptItem
 }
 
 type siblingState struct {
@@ -393,6 +398,8 @@ func decideClose(in issueSyncInput) closeDecision {
 		return closeDecision{Reason: "無法確認變更是否已合併"}
 	case issueStagePRClosed:
 		return closeDecision{Reason: "PR 已關閉但沒有合併"}
+	case issueStageReport:
+		return closeDecision{Reason: "研究任務只產出報告，不會自動關閉 issue"}
 	default:
 		return closeDecision{Reason: "變更尚未合併"}
 	}
@@ -508,6 +515,11 @@ func renderIssueComment(in issueSyncInput, d closeDecision) string {
 		}
 		writeIssueFacts(&sb, task)
 		writeIssueAcceptance(&sb, in, true)
+	case issueStageReport:
+		fmt.Fprintf(&sb, "📝 **研究報告已完成**（任務 `%s`）\n\n", task.ID)
+		sb.WriteString("- 結果: 這是研究任務，只產出報告，沒有程式碼變更，也不會有 PR\n")
+		sb.WriteString("- 報告: 保存在 Alice，可在 Dashboard 的任務頁閱讀\n")
+		writeIssueReported(&sb, in)
 	case issueStagePRClosed:
 		fmt.Fprintf(&sb, "🚫 **PR 已關閉，未合併**（任務 `%s`）\n\n", task.ID)
 		if task.PRURL != "" {
@@ -616,6 +628,48 @@ func writeIssueAcceptance(sb *strings.Builder, in issueSyncInput, withItems bool
 	issueWriteList(sb, "仍未完成的項目", open)
 }
 
+// writeIssueReported lists what a scout's report said about each acceptance
+// item. Without a per-item report it falls back to the items the task was given.
+func writeIssueReported(sb *strings.Builder, in issueSyncInput) {
+	reported := false
+	for _, item := range in.Reported {
+		if item.Report != "" && item.Report != acceptReportNone {
+			reported = true
+		}
+	}
+	// "Not mentioned" is a claim about a report that was read. With no item
+	// reported there is no such report to speak of.
+	if !reported {
+		var items []string
+		for _, item := range in.Items {
+			items = append(items, item.Text)
+		}
+		issueWriteList(sb, "仍未完成的項目", items)
+		return
+	}
+	sb.WriteString("\n**逐項回報**\n")
+	for _, item := range in.Reported {
+		switch item.Report {
+		case acceptReportEvidence:
+			fmt.Fprintf(sb, "- 📎 %s：已提出證據，待你確認\n", item.Text)
+		case acceptReportExternal:
+			fmt.Fprintf(sb, "- ⏳ %s：等待外部", item.Text)
+			if b := item.Blocker; b != nil && strings.TrimSpace(b.Missing) != "" {
+				fmt.Fprintf(sb, "（%s", strings.TrimSpace(b.Missing))
+				if owner := strings.TrimSpace(b.Owner); owner != "" {
+					fmt.Fprintf(sb, "；負責: %s", owner)
+				}
+				sb.WriteString("）")
+			}
+			sb.WriteString("\n")
+		case acceptReportNeeds:
+			fmt.Fprintf(sb, "- 🔎 %s：尚缺證據\n", item.Text)
+		default:
+			fmt.Fprintf(sb, "- ▫️ %s：報告未提及\n", item.Text)
+		}
+	}
+}
+
 func issueWriteList(sb *strings.Builder, heading string, items []string) {
 	if len(items) == 0 {
 		return
@@ -670,11 +724,21 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 	}
 
 	needIssue := in.Stage == issueStageMerged || in.Stage == issueStageEvidenceComplete || in.Stage == issueStageLocalMerged || in.Stage == issueStageReview ||
-		in.Stage == issueStagePRReady || in.Stage == issueStageUnconfirmed || in.Stage == issueStagePRClosed
+		in.Stage == issueStagePRReady || in.Stage == issueStageUnconfirmed || in.Stage == issueStagePRClosed || in.Stage == issueStageReport
 	if needIssue {
 		if issue, err := s.Host.Fetch(ctx, project.RepoPath, task.Source.IssueNumber); err == nil {
 			in.Issue = issue
 		}
+	}
+	if in.Stage == issueStageCancelled {
+		// A task is often cancelled because its issue was closed. This is the
+		// last thing the issue is told, so rather than guess its state, fail
+		// and let the timer retry.
+		issue, err := s.Host.Fetch(ctx, project.RepoPath, task.Source.IssueNumber)
+		if err != nil {
+			return nil, fmt.Errorf("read issue #%d: %w", task.Source.IssueNumber, err)
+		}
+		in.Issue = issue
 	}
 	if in.Stage == issueStageMerged || in.Stage == issueStageEvidenceComplete {
 		in.Siblings = s.siblings(ctx, task)
@@ -689,6 +753,12 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 				}
 				in.Acceptance = &gate
 			}
+		}
+	}
+
+	if in.Stage == issueStageReport && s.Acceptance != nil {
+		if state, err := s.Acceptance(ctx, task.ID); err == nil && state.Structured {
+			in.Reported = state.active()
 		}
 	}
 
@@ -714,7 +784,7 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 	}
 
 	d := closeDecision{}
-	if in.Stage == issueStageMerged || in.Stage == issueStageEvidenceComplete || in.Stage == issueStageLocalMerged || in.Stage == issueStageUnconfirmed || in.Stage == issueStagePRClosed {
+	if in.Stage == issueStageMerged || in.Stage == issueStageEvidenceComplete || in.Stage == issueStageLocalMerged || in.Stage == issueStageUnconfirmed || in.Stage == issueStagePRClosed || in.Stage == issueStageReport {
 		d = decideClose(in)
 	} else if in.Issue != nil && strings.EqualFold(strings.TrimSpace(in.Issue.State), "closed") {
 		d = closeDecision{AlreadyClosed: true}
@@ -773,7 +843,7 @@ func issueCriteriaCovered(state acceptState, issue *ghissue.IssueContext) bool {
 // when an operator asks.
 func settledStage(in issueSyncInput, d closeDecision) bool {
 	switch in.Stage {
-	case issueStageProblem, issueStageLocalMerged, issueStagePRClosed, issueStageCancelled:
+	case issueStageProblem, issueStageLocalMerged, issueStagePRClosed, issueStageCancelled, issueStageReport:
 		return true
 	case issueStageMerged, issueStageEvidenceComplete:
 		return in.Task.Status != fleet.StatusReviewReady && (d.Close || d.AlreadyClosed || !in.Authorized)
@@ -785,6 +855,10 @@ func settledStage(in issueSyncInput, d closeDecision) bool {
 // read from the forge rather than trusted from the task's history.
 func (s *FleetIssueSync) resolveDone(ctx context.Context, in *issueSyncInput) {
 	task, project := in.Task, in.Project
+	if task.Shape == fleet.ShapeScout {
+		in.Stage = issueStageReport
+		return
+	}
 	if task.PRNumber == 0 {
 		if strings.HasPrefix(task.StatusReason, fleetEvidenceFinishedPrefix) {
 			in.Stage = issueStageEvidenceComplete

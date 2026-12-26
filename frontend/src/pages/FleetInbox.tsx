@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Inbox } from "lucide-react";
@@ -6,47 +6,93 @@ import StatusBadge from "@/components/StatusBadge";
 import FleetActions from "@/components/fleet/FleetActions";
 import FleetUnavailable from "@/components/fleet/FleetUnavailable";
 import { fleetApi } from "@/lib/fleetApi";
+import { inboxContext, type InboxContextState } from "@/lib/fleetInbox";
 import { firstLine, formatCost, formatDuration, parsePayload, statusTone } from "@/lib/fleet";
 import { useFleet } from "@/hooks/useFleet";
 import { useNow } from "@/hooks/useNow";
 import { selectInbox } from "@/stores/fleetStore";
 import type { FleetTask, FleetVerification } from "@/types/fleet";
 
-/** What the owner needs to see to decide, fetched per waiting task. */
-interface Context {
-  /** The last thing the agent said: its question, or its summary. */
-  said: string;
-  /** The failing checks of the latest round. */
-  failed: FleetVerification[];
-  stat: string;
+/**
+ * What the owner needs to see to decide: the last thing the agent said and
+ * the failing checks. Loading, failing and having nothing to show are three
+ * different things and are told apart.
+ */
+export function InboxContext({ state, onRetry }: { state: InboxContextState; onRetry?: () => void }) {
+  const { t } = useTranslation();
+  if (state.phase === "loading") {
+    return <p className="text-xs text-gray-600" data-testid="inbox-context-loading">{t("common.loading")}</p>;
+  }
+  if (state.phase === "failed") {
+    return (
+      <p className="text-xs text-error break-words" data-testid="inbox-context-failed">
+        {t("fleet.inbox.context_failed", { error: state.error })}
+        {onRetry && (
+          <button type="button" onClick={onRetry} className="ml-2 underline hover:text-white">
+            {t("fleet.inbox.context_retry")}
+          </button>
+        )}
+      </p>
+    );
+  }
+  return (
+    <>
+      {state.said ? (
+        <blockquote className="max-h-48 overflow-y-auto border-l-2 border-primary/40 pl-3 text-sm text-gray-300 whitespace-pre-wrap break-words">
+          {state.said}
+        </blockquote>
+      ) : (
+        state.failed.length === 0 && <p className="text-xs text-gray-600">{t("fleet.inbox.context_empty")}</p>
+      )}
+      {state.failed.map((check: FleetVerification) => (
+        <details key={check.id} className="rounded-md border border-error/30 bg-error/5 text-xs">
+          <summary className="cursor-pointer px-3 py-1.5 text-error break-all">
+            ✗ {check.command || check.name} ({t("fleet.task.exit_code", { code: check.exit_code })})
+          </summary>
+          <pre className="max-h-48 overflow-auto border-t border-error/20 p-3 text-gray-300 whitespace-pre-wrap break-words">
+            {check.output_tail || check.error}
+          </pre>
+        </details>
+      ))}
+    </>
+  );
 }
 
 function InboxItem({ task }: { task: FleetTask }) {
   const { t } = useTranslation();
-  const [context, setContext] = useState<Context | null>(null);
+  const [context, setContext] = useState<InboxContextState>({ phase: "loading" });
+  const [stat, setStat] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   // Reloaded when the task changes: a new question is a new context.
   useEffect(() => {
     let stale = false;
-    (async () => {
-      try {
-        const [lastText, checks, diff] = await Promise.all([
-          fleetApi.getLastTaskEvent(task.id, "agent.text"),
-          fleetApi.getTaskVerifications(task.id),
-          task.shape === "ship" ? fleetApi.getTaskDiff(task.id) : Promise.resolve(null),
-        ]);
-        if (stale) return;
-        const last = lastText ? parsePayload(lastText).text : "";
-        const latest = checks.reduce((max, c) => Math.max(max, c.attempt), 0);
-        setContext({
-          said: typeof last === "string" ? last.trim() : "",
-          failed: checks.filter((c) => c.attempt === latest && !c.passed),
-          stat: (diff?.stat ?? "").trim().split("\n").pop()?.trim() ?? "",
-        });
-      } catch {
-        if (!stale) setContext({ said: "", failed: [], stat: "" });
-      }
-    })();
+    // A card that already shows its context keeps it while it is re-read.
+    setContext((cur) => (cur.phase === "ready" ? cur : { phase: "loading" }));
+    Promise.all([fleetApi.getLastTaskEvent(task.id, "agent.text"), fleetApi.getTaskVerifications(task.id)])
+      .then(([lastText, checks]) => {
+        if (!stale) setContext(inboxContext(lastText ? parsePayload(lastText).text : "", checks));
+      })
+      .catch((err) => {
+        if (!stale) setContext({ phase: "failed", error: err instanceof Error ? err.message : String(err) });
+      });
+    return () => {
+      stale = true;
+    };
+  }, [task.id, task.updated_at, attempt]);
+
+  // The size of the change is read from git and is the slowest part. What
+  // the agent said does not wait for it, and it is left out if it fails.
+  useEffect(() => {
+    let stale = false;
+    if (task.shape !== "ship") return;
+    fleetApi
+      .getTaskDiff(task.id)
+      .then((diff) => {
+        if (!stale) setStat((diff?.stat ?? "").trim().split("\n").pop()?.trim() ?? "");
+      })
+      .catch(() => {});
     return () => {
       stale = true;
     };
@@ -65,6 +111,11 @@ function InboxItem({ task }: { task: FleetTask }) {
           {task.project_name || task.project_id} · {t(`fleet.shape.${task.shape}`)} · {t(`fleet.trust.${task.trust_mode}`)} ·{" "}
           {t("fleet.inbox.waiting", { time: formatDuration(waited) })} · {formatCost(task.cost_usd)}
         </span>
+        {!!task.stale_days && (
+          <span className="rounded border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-xs text-warning" data-testid="stale-marker">
+            {t("fleet.task.stale", { count: task.stale_days })}
+          </span>
+        )}
         <Link to={`/fleet/tasks/${task.id}`} className="ml-auto text-xs text-primary/80 hover:text-primary">
           {t("fleet.inbox.open")} →
         </Link>
@@ -75,23 +126,8 @@ function InboxItem({ task }: { task: FleetTask }) {
       </h2>
       {task.status_reason && <p className="text-xs text-warning break-words">{task.status_reason}</p>}
 
-      {context === null && <p className="text-xs text-gray-600">{t("common.loading")}</p>}
-      {context?.said && (
-        <blockquote className="max-h-48 overflow-y-auto border-l-2 border-primary/40 pl-3 text-sm text-gray-300 whitespace-pre-wrap break-words">
-          {context.said}
-        </blockquote>
-      )}
-      {context?.failed.map((check) => (
-        <details key={check.id} className="rounded-md border border-error/30 bg-error/5 text-xs">
-          <summary className="cursor-pointer px-3 py-1.5 text-error break-all">
-            ✗ {check.command || check.name} ({t("fleet.task.exit_code", { code: check.exit_code })})
-          </summary>
-          <pre className="max-h-48 overflow-auto border-t border-error/20 p-3 text-gray-300 whitespace-pre-wrap break-words">
-            {check.output_tail || check.error}
-          </pre>
-        </details>
-      ))}
-      {context?.stat && <p className="text-xs font-mono text-gray-500">{context.stat}</p>}
+      <InboxContext state={context} onRetry={retry} />
+      {stat && <p className="text-xs font-mono text-gray-500">{stat}</p>}
       {task.pr_url && (
         <a href={task.pr_url} target="_blank" rel="noreferrer" className="block text-xs text-primary hover:underline break-all">
           {task.pr_url}

@@ -35,6 +35,8 @@ export interface FleetProject {
   trust_mode: FleetTrustMode;
   verify_commands: string[];
   max_concurrent: number;
+  /** Ship tasks of the project wait while one of them is in review or needs a decision. */
+  serial?: boolean;
   branch_prefix: string;
   budget: FleetProjectBudget | null;
   topics: FleetTopic[];
@@ -55,6 +57,13 @@ export interface FleetTask {
  /** Commands permitted by the backend for the current acceptance state. */
  actions?: FleetTaskAction[];
  blocked_actions?: FleetBlockedAction[];
+ /** A queued ship task of a serial project: the task it waits on, and that task's issue. */
+ waiting_on_task?: string;
+ waiting_on_issue?: number;
+ /** Whole days the task has waited on the owner, once past the configured limit; 0 or absent otherwise. */
+ stale_days?: number;
+ /** Why the task ended because of something done on GitHub outside the fleet, or "". */
+ ended_outside?: "" | "issue_closed" | "pr_merged";
   id: string;
   project_id: string;
   project_name: string;
@@ -300,6 +309,8 @@ export interface FleetDispatchRequest {
   create_issue?: boolean;
   milestone?: string;
   epic_issue?: number;
+  /** Dispatch a ship task although the last one for the issue delivered nothing. */
+  confirm_repeat?: boolean;
 }
 
 /** Body of POST /api/fleet/epics. */
@@ -336,6 +347,7 @@ export interface FleetProjectRequest {
   trust_mode?: FleetTrustMode;
   verify_commands?: string[];
   max_concurrent?: number;
+  serial?: boolean;
   budget?: FleetProjectBudget;
   /** Empty or absent leaves the target branch unchanged. */
   default_branch?: string;

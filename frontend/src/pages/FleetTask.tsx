@@ -23,9 +23,11 @@ import {
   isActive,
   parsePatch,
   runsFromEvents,
+  statusLabelKey,
   statusTone,
   taskElapsedMs,
   toolExecutionsFromEvents,
+  waitingOnLabel,
 } from "@/lib/fleet";
 import { useFleet } from "@/hooks/useFleet";
 import { useNow } from "@/hooks/useNow";
@@ -41,6 +43,29 @@ function when(ts: string | null): string {
 }
 
 /** One task: its history as it happens, its changes, its checks, its commands. */
+/** How far reading the task's events has got. */
+export type EventsRead = { phase: "loading" } | { phase: "ready" } | { phase: "failed"; error: string };
+
+/**
+ * What the timeline says when it has no runs to show. "The agent has not
+ * started" is only true once the events have been read and there are none.
+ */
+export function TimelineNotice({ read, runs }: { read: EventsRead; runs: number }) {
+  const { t } = useTranslation();
+  if (runs > 0) return null;
+  if (read.phase === "loading") {
+    return <p className="text-sm text-gray-500" data-testid="timeline-loading">{t("common.loading")}</p>;
+  }
+  if (read.phase === "failed") {
+    return (
+      <p className="text-sm text-error break-words" data-testid="timeline-failed">
+        {t("fleet.task.events_failed", { error: read.error })}
+      </p>
+    );
+  }
+  return <p className="text-sm text-gray-500">{t("fleet.task.no_runs")}</p>;
+}
+
 export default function FleetTaskPage() {
   const { t } = useTranslation();
   const { id = "" } = useParams();
@@ -53,6 +78,9 @@ export default function FleetTaskPage() {
   const [checks, setChecks] = useState<FleetVerification[]>([]);
   const [deliveryRead, setDeliveryRead] = useState<{ key: string; result: FleetDelivery | null } | null>(null);
   const [missing, setMissing] = useState(false);
+  // Whether the task's events have been read at all. Until they have, an
+  // empty timeline means "not known yet", not "the agent never ran".
+  const [eventsRead, setEventsRead] = useState<EventsRead>({ phase: "loading" });
   const cursor = useRef(0);
   const loading = useRef(false);
 
@@ -68,8 +96,12 @@ export default function FleetTaskPage() {
         if (got.events?.length) setEvents((cur) => [...cur, ...got.events]);
         if (!got.has_more) break;
       }
-    } catch {
-      // Keep what is shown; the next pull tries again.
+      setEventsRead({ phase: "ready" });
+    } catch (err) {
+      // Keep what is shown; the next pull tries again. If nothing has been
+      // read yet, say so rather than showing an empty timeline.
+      const message = err instanceof Error ? err.message : String(err);
+      setEventsRead((cur) => (cur.phase === "ready" ? cur : { phase: "failed", error: message }));
     } finally {
       loading.current = false;
     }
@@ -89,6 +121,7 @@ export default function FleetTaskPage() {
   useEffect(() => {
     cursor.current = 0;
     setEvents([]);
+    setEventsRead({ phase: "loading" });
     setDiff(null);
     setChecks([]);
     setDeliveryRead(null);
@@ -176,7 +209,7 @@ export default function FleetTaskPage() {
 
       <header className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <StatusBadge variant={statusTone(task.status)}>{t(`fleet.status.${task.status}`)}</StatusBadge>
+          <StatusBadge variant={statusTone(task.status)}>{t(statusLabelKey(task))}</StatusBadge>
           <LivenessDot liveness={task.liveness} withLabel />
           <span className="text-xs text-gray-500">
             {t(`fleet.shape.${task.shape}`)} · {task.project_name || task.project_id} · {t(`fleet.trust.${task.trust_mode}`)}
@@ -192,7 +225,20 @@ export default function FleetTaskPage() {
             {t(task.startup_resume_capped ? "fleet.task.startup_resume_capped" : "fleet.task.startup_recovered")}
           </p>
         )}
+        {task.ended_outside && (
+          <p className="text-sm text-gray-300 break-words" data-testid="ended-outside">
+            {t(`fleet.task.ended_outside_${task.ended_outside}_note`)}
+          </p>
+        )}
         {task.status_reason && !needsDecision && <p className="text-sm text-gray-400 break-words">{task.status_reason}</p>}
+        {task.waiting_on_task && (
+          <p className="text-sm text-warning break-words" data-testid="serial-wait">
+            {t("fleet.task.serial_wait", { task: waitingOnLabel(task) })}{" "}
+            <Link to={`/fleet/tasks/${task.waiting_on_task}`} className="underline hover:text-white">
+              {t("fleet.task.serial_wait_open")}
+            </Link>
+          </p>
+        )}
         <dl className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-gray-500">
           <div>
             <dt className="inline">{t("fleet.task.elapsed")}: </dt>
@@ -264,7 +310,7 @@ export default function FleetTaskPage() {
       <CollapsiblePanel title={t("fleet.task.timeline")} badge={runs.length} defaultOpen>
         <div className="p-4 space-y-4">
           {tools.length > 0 && <ToolCallGantt tools={tools} />}
-          {runs.length === 0 && <p className="text-sm text-gray-500">{t("fleet.task.no_runs")}</p>}
+          <TimelineNotice read={eventsRead} runs={runs.length} />
           <div>
             {runs.map((run) => (
               <TimelineEntry key={run.id} decision={run} />

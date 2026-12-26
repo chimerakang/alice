@@ -58,6 +58,11 @@ export function isFinished(status: FleetStatus): boolean {
 
 export type FleetTone = "success" | "error" | "warning" | "info" | "neutral";
 
+/** The i18n key of the task's status label; a task ended by a closed issue has its own. */
+export function statusLabelKey(task: Pick<FleetTask, "status" | "ended_outside">): string {
+  return task.ended_outside === "issue_closed" ? "fleet.task.ended_outside_issue_closed" : `fleet.status.${task.status}`;
+}
+
 export function statusTone(status: FleetStatus): FleetTone {
   switch (status) {
     case "running":
@@ -350,4 +355,10 @@ export function runsFromEvents(task: FleetTask, events: FleetEvent[]): DecisionL
       model: task.model,
     } as DecisionLog;
   });
+}
+
+/** What a held task waits on, as a list or page names it: the issue when there is one. */
+export function waitingOnLabel(task: Pick<FleetTask, "waiting_on_task" | "waiting_on_issue">): string {
+  if (!task.waiting_on_task) return "";
+  return task.waiting_on_issue ? `#${task.waiting_on_issue}` : task.waiting_on_task.slice(0, 8);
 }

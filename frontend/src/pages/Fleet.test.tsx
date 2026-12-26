@@ -35,7 +35,9 @@ vi.mock("@/stores/fleetStore", () => ({
 }));
 
 import Fleet from "./Fleet";
-import FleetInbox from "./FleetInbox";
+import FleetInbox, { InboxContext } from "./FleetInbox";
+import { TimelineNotice } from "./FleetTask";
+import { inboxContext } from "@/lib/fleetInbox";
 import FleetProjects from "./FleetProjects";
 import { projectRequest } from "@/lib/fleetForms";
 
@@ -213,6 +215,56 @@ describe("Fleet inbox", () => {
   });
 });
 
+describe("Fleet inbox card context", () => {
+  const check = (over: Record<string, unknown>) =>
+    ({ id: 1, task_id: "a", attempt: 1, step_index: 0, name: "", command: "go test ./...", passed: true, exit_code: 0,
+       output_tail: "", duration_ms: 0, timed_out: false, error: "", created_at: null, ...over }) as never;
+
+  it("tells loading, failing and having nothing to show apart", () => {
+    const loading = renderToStaticMarkup(<InboxContext state={{ phase: "loading" }} />);
+    expect(loading).toContain("inbox-context-loading");
+
+    const failed = renderToStaticMarkup(<InboxContext state={{ phase: "failed", error: "HTTP 502" }} onRetry={() => {}} />);
+    expect(failed).toContain("inbox-context-failed");
+    expect(failed).toContain("HTTP 502");
+    expect(failed).toContain(i18n.t("fleet.inbox.context_retry"));
+    expect(failed).not.toContain("inbox-context-loading");
+
+    const empty = renderToStaticMarkup(<InboxContext state={inboxContext("", [])} />);
+    expect(empty).toContain(i18n.t("fleet.inbox.context_empty"));
+    expect(empty).not.toContain("inbox-context-loading");
+  });
+
+  it("shows what the agent said and only the latest round's failing checks", () => {
+    const state = inboxContext("  要用哪個資料庫？ ", [
+      check({ id: 1, attempt: 1, passed: false, command: "old failure", exit_code: 2 }),
+      check({ id: 2, attempt: 2, passed: true, command: "go build ./..." }),
+      check({ id: 3, attempt: 2, passed: false, command: "go test ./...", exit_code: 1, output_tail: "FAIL TestLogin" }),
+    ]);
+    const html = renderToStaticMarkup(<InboxContext state={state} />);
+    expect(html).toContain("要用哪個資料庫？");
+    expect(html).toContain("FAIL TestLogin");
+    expect(html).not.toContain("old failure");
+    expect(html).not.toContain(i18n.t("fleet.inbox.context_empty"));
+  });
+});
+
+describe("Fleet task timeline", () => {
+  it("does not say the agent never started before the events are read", () => {
+    const loading = renderToStaticMarkup(<TimelineNotice read={{ phase: "loading" }} runs={0} />);
+    expect(loading).toContain("timeline-loading");
+    expect(loading).not.toContain(i18n.t("fleet.task.no_runs"));
+
+    const failed = renderToStaticMarkup(<TimelineNotice read={{ phase: "failed", error: "network" }} runs={0} />);
+    expect(failed).toContain("timeline-failed");
+    expect(failed).toContain("network");
+    expect(failed).not.toContain(i18n.t("fleet.task.no_runs"));
+
+    expect(renderToStaticMarkup(<TimelineNotice read={{ phase: "ready" }} runs={0} />)).toContain(i18n.t("fleet.task.no_runs"));
+    expect(renderToStaticMarkup(<TimelineNotice read={{ phase: "ready" }} runs={2} />)).toBe("");
+  });
+});
+
 describe("Fleet projects", () => {
   it("shows each project's settings and where it is bound", () => {
     state.current = loadedState([]);
@@ -228,12 +280,26 @@ describe("Fleet projects", () => {
     expect(web).toContain("無");
   });
 
+  it("warns about projects with no verify commands and links to them", () => {
+    state.current = loadedState([]);
+    const html = renderToStaticMarkup(<FleetProjects />);
+    const summary = html.slice(html.indexOf('data-testid="no-verify-summary"'), html.indexOf('data-project="app"'));
+    expect(summary).toContain("1 個專案還沒有設定驗收指令");
+    expect(summary).toContain('href="#project-web"');
+    expect(html).toContain('id="project-web"');
+    // Only the project without commands carries the warning.
+    const [app, web] = [html.slice(html.indexOf('data-project="app"'), html.indexOf('data-project="web"')), html.slice(html.indexOf('data-project="web"'))];
+    expect(app).not.toContain('data-testid="no-verify-warning"');
+    expect(web).toContain('data-testid="no-verify-warning"');
+    expect(web).toContain("未設定驗收指令");
+  });
+
   it("validates the form before sending it", () => {
-    const base = { name: " App ", default_branch: " develop ", branch_prefix: " feat/ ", trust_mode: "direct-pr" as const, verify: "go build ./...\n\n  go test ./...  ", max_concurrent: "2", task_budget: "", daily_budget: "$7.5" };
+    const base = { name: " App ", default_branch: " develop ", branch_prefix: " feat/ ", trust_mode: "direct-pr" as const, verify: "go build ./...\n\n  go test ./...  ", max_concurrent: "2", serial: true, task_budget: "", daily_budget: "$7.5" };
     expect(projectRequest(base)).toEqual({
       req: {
         name: "App", default_branch: "develop", branch_prefix: "feat/", trust_mode: "direct-pr", verify_commands: ["go build ./...", "go test ./..."],
-        max_concurrent: 2, budget: { task_cost_usd: 0, daily_cost_usd: 7.5 },
+        max_concurrent: 2, serial: true, budget: { task_cost_usd: 0, daily_cost_usd: 7.5 },
       },
       error: "",
     });

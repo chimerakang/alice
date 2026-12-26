@@ -748,6 +748,7 @@ export default function Dashboard() {
       const results = await Promise.allSettled([
         api.getStats(),
         api.getTaskDecisions({
+          view: "summary",
           limit: 2000,
           startTime,
           endTime,
@@ -792,6 +793,7 @@ export default function Dashboard() {
 
       try {
         const response = await api.getTaskDecisions({
+          view: "summary",
           limit: 2000,
           startTime: sevenDaysAgo.toISOString(),
           endTime: now.toISOString(),

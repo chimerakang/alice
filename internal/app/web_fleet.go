@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,6 +74,7 @@ func (wi *WebInterface) registerFleetRoutes(mux *http.ServeMux) {
 	command("POST /api/fleet/projects", wi.fleetRegisterProject)
 	command("PUT /api/fleet/projects/{id}", wi.fleetUpdateProject)
 	command("POST /api/fleet/tasks", wi.fleetDispatchTask)
+	mux.HandleFunc("GET /api/fleet/auth", wi.fleetAuthStatus)
 	command("POST /api/fleet/epics", wi.fleetCreateEpic)
 	command("POST /api/fleet/tasks/{id}/{action}", wi.fleetTaskAction)
 	command("POST /api/fleet/tasks/{id}/acceptance/{op}", wi.fleetAcceptanceOp)
@@ -117,6 +119,19 @@ func (wi *WebInterface) fleetHandlerWithin(isCommand bool, timeout time.Duration
 		}
 		writeFleetJSON(w, http.StatusOK, msg)
 	})
+}
+
+// fleetAuthStatus says whether commands need an API token and whether the
+// one sent is right, so a page can ask for it before the owner acts rather
+// than after a command is refused. It reveals nothing a refused command
+// would not.
+func (wi *WebInterface) fleetAuthStatus(w http.ResponseWriter, r *http.Request) {
+	required := wi.apiToken != ""
+	sent := r.Header.Get("Authorization")
+	valid := !required || subtle.ConstantTimeCompare([]byte(sent), []byte("Bearer "+wi.apiToken)) == 1
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]bool{"token_required": required, "token_valid": valid})
 }
 
 // fleetService returns the running fleet, or nil when it is disabled.
@@ -186,6 +201,15 @@ func fleetErrorStatus(err error) (int, string) {
 		errors.Is(err, fleet.ErrIssueClosed), errors.Is(err, fleet.ErrNothingToApprove),
 		errors.Is(err, fleet.ErrNotFastForward):
 		return http.StatusConflict, "conflict"
+	case errors.Is(err, fleet.ErrNoVerifyCommands):
+		// Its own code, so the dashboard can say where to set them.
+		return http.StatusConflict, "no_verify_commands"
+	case errors.Is(err, errIssueDependencyOpen):
+		// Its own code, so the dashboard can say what the issue waits on.
+		return http.StatusConflict, "dependency_open"
+	case errors.Is(err, errIssueRepeatNoOutput):
+		// Its own code, so the dashboard can offer to dispatch anyway.
+		return http.StatusConflict, "repeat_no_output"
 	case errors.Is(err, errTasksNoGitHubRepo):
 		return http.StatusConflict, "no_github_repo"
 	case errors.Is(err, errTasksGitHubAuthRequired):
@@ -280,6 +304,7 @@ func fleetProjectProto(p fleet.Project, topics []topicBinding) *alicev1.FleetPro
 		TrustMode:       string(p.TrustMode),
 		VerifyCommands:  append([]string{}, p.VerifyCommands...),
 		MaxConcurrent:   int32(p.MaxConcurrent),
+		Serial:          p.Serial,
 		BranchPrefix:    p.BranchPrefix,
 		GithubAvailable: p.Remote != "",
 		Budget: &alicev1.FleetProjectBudget{
@@ -450,11 +475,15 @@ func (wi *WebInterface) fleetListTasks(ctx context.Context, svc *FleetService, r
 	}
 	names := fleetProjectNames(ctx, svc)
 	out := &alicev1.FleetTaskList{}
+	now := time.Now()
 	for _, t := range tasks {
 		entry := fleetTaskProto(t, names[t.ProjectID])
 		entry.StartupRecovered, entry.StartupResumeCapped = fleetStartupResumeState(ctx, svc.Store, t)
 		fleetAnnotateModel(ctx, svc, entry, t)
-		fleetActionsProto(entry, svc.TaskActions(ctx, t))
+		fleetActionsProto(entry, svc.TaskActionsForList(ctx, t))
+		fleetAnnotateSerialHold(ctx, svc.Store, entry, t)
+		entry.StaleDays = int32(svc.Config.staleDays(t, now))
+		entry.EndedOutside = svc.endedOutside(ctx, t)
 		out.Tasks = append(out.Tasks, entry)
 	}
 	return out, nil
@@ -469,7 +498,75 @@ func (wi *WebInterface) fleetTaskReply(ctx context.Context, svc *FleetService, t
 	out.StartupRecovered, out.StartupResumeCapped = fleetStartupResumeState(ctx, svc.Store, task)
 	fleetAnnotateModel(ctx, svc, out, task)
 	fleetActionsProto(out, svc.TaskActions(ctx, task))
+	fleetAnnotateSerialHold(ctx, svc.Store, out, task)
+	out.StaleDays = int32(svc.Config.staleDays(task, time.Now()))
+	out.EndedOutside = svc.endedOutside(ctx, task)
 	return out
+}
+
+// Why a task ended outside the fleet, as the API names it.
+const (
+	fleetEndedIssueClosed = "issue_closed"
+	fleetEndedPRMerged    = "pr_merged"
+)
+
+// endedOutside says whether the Reconciler ended the task because of what
+// happened on GitHub, and what that was. Only a task whose present state is
+// the one the Reconciler gave it counts: one retried or decided on since is
+// the owner's again. done and cancelled are final, so the answer for such a
+// task is worked out once and kept.
+func (f *FleetService) endedOutside(ctx context.Context, task fleet.Task) string {
+	if f.Store == nil || (task.Status != fleet.StatusCancelled && task.Status != fleet.StatusDone) {
+		return ""
+	}
+	if kind, ok := f.endedOutsideSeen.Load(task.ID); ok {
+		return kind.(string)
+	}
+	ev, ok, err := f.Store.LastEvent(ctx, task.ID, fleet.EventReconciled)
+	if err != nil {
+		// Not kept: the next list asks again.
+		return ""
+	}
+	kind := ""
+	if ok {
+		var applied struct {
+			To     fleet.Status `json:"to"`
+			Reason string       `json:"reason"`
+		}
+		if json.Unmarshal(ev.Payload, &applied) == nil && applied.To == task.Status && applied.Reason == task.StatusReason {
+			switch task.Status {
+			case fleet.StatusCancelled:
+				kind = fleetEndedIssueClosed
+			case fleet.StatusDone:
+				kind = fleetEndedPRMerged
+			}
+		}
+	}
+	f.endedOutsideSeen.Store(task.ID, kind)
+	return kind
+}
+
+// defaultFleetStaleAfterDays is the wait after which a task is marked stale
+// when fleet.stale_after_days is not set.
+const defaultFleetStaleAfterDays = 7
+
+// staleDays is how many whole days the task has waited on the owner, when
+// that is at least the configured limit, and zero otherwise. A task waits
+// from its last change of state: UpdatedAt moves when it becomes
+// review_ready or needs_decision and stands still while nobody acts.
+func (c FleetConfig) staleDays(task fleet.Task, now time.Time) int {
+	limit := c.StaleAfterDays
+	if limit == 0 {
+		limit = defaultFleetStaleAfterDays
+	}
+	if limit < 0 || (task.Status != fleet.StatusReviewReady && task.Status != fleet.StatusNeedsDecision) || task.UpdatedAt.IsZero() {
+		return 0
+	}
+	days := int(now.Sub(task.UpdatedAt) / (24 * time.Hour))
+	if days < limit {
+		return 0
+	}
+	return days
 }
 
 func (wi *WebInterface) fleetGetTask(ctx context.Context, svc *FleetService, r *http.Request) (proto.Message, error) {
@@ -560,7 +657,7 @@ func (wi *WebInterface) fleetEvents(ctx context.Context, svc *FleetService, r *h
 }
 
 func (wi *WebInterface) fleetTaskDiff(ctx context.Context, svc *FleetService, r *http.Request) (proto.Message, error) {
-	diff, err := svc.Commander.TaskDiff(ctx, r.PathValue("id"))
+	diff, err := svc.SharedDiff(ctx, r.PathValue("id"))
 	if errors.Is(err, fleet.ErrNoWorkspace) {
 		// A task that has not started has no differences to show.
 		return &alicev1.FleetDiff{}, nil
@@ -649,6 +746,7 @@ func (wi *WebInterface) fleetRegisterProject(ctx context.Context, svc *FleetServ
 		TrustMode:      mode,
 		VerifyCommands: fleetCleanCommands(req.VerifyCommands),
 		MaxConcurrent:  int(req.MaxConcurrent),
+		Serial:         req.Serial,
 	}
 	if req.Budget != nil {
 		p.Budget.Task.CostUSD, p.Budget.Daily.CostUSD = req.Budget.TaskCostUsd, req.Budget.DailyCostUsd
@@ -699,6 +797,7 @@ func (wi *WebInterface) fleetUpdateProject(ctx context.Context, svc *FleetServic
 			p.TrustMode = mode
 			p.VerifyCommands = fleetCleanCommands(req.VerifyCommands)
 			p.MaxConcurrent = int(req.MaxConcurrent)
+			p.Serial = req.Serial
 			if req.Budget != nil {
 				p.Budget.Task.CostUSD, p.Budget.Daily.CostUSD = req.Budget.TaskCostUsd, req.Budget.DailyCostUsd
 			}
@@ -756,7 +855,7 @@ func (wi *WebInterface) fleetDispatchTask(ctx context.Context, svc *FleetService
 		Model:     strings.TrimSpace(req.Model),
 		Priority:  int(req.Priority),
 		Budget:    fleet.Limit{CostUSD: req.BudgetUsd},
-	})
+	}, fleetDispatchOptions{ConfirmRepeat: req.ConfirmRepeat})
 	if err != nil {
 		return nil, err
 	}
@@ -984,4 +1083,20 @@ func (wi *WebInterface) fleetTaskDelivery(ctx context.Context, svc *FleetService
 		return nil, err
 	}
 	return fleetDeliveryProto(d), nil
+}
+
+// fleetAnnotateSerialHold says which task a queued one waits on in a serial
+// project, so a list shows why it has not started.
+func fleetAnnotateSerialHold(ctx context.Context, store *fleet.Store, entry *alicev1.FleetTask, task fleet.Task) {
+	if store == nil || task.Status != fleet.StatusQueued || task.Shape != fleet.ShapeShip {
+		return
+	}
+	held, ok, err := store.SerialHold(ctx, task)
+	if err != nil || !ok {
+		return
+	}
+	entry.WaitingOnTask = held.ID
+	if held.Source.Kind == fleet.SourceIssue {
+		entry.WaitingOnIssue = int32(held.Source.IssueNumber)
+	}
 }
