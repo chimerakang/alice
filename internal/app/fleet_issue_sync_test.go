@@ -738,3 +738,65 @@ func TestIssueSyncExternallyMergedTaskWaitsForStructuredAcceptance(t *testing.T)
 		t.Fatalf("expected completed task and closed issue after approval, got status %s, result %+v", got.Status, result)
 	}
 }
+
+// scoutDone turns an issue task into a finished scout task.
+func (e *issueSyncEnv) scoutDone() fleet.Task {
+	e.t.Helper()
+	ctx := context.Background()
+	task := e.task(213, fleet.TrustDirectPR, nil, fleet.StatusRunning, fleet.StatusVerifying)
+	if _, err := e.storage.db.Exec(`UPDATE fleet_tasks SET shape = ? WHERE id = ?`, string(fleet.ShapeScout), task.ID); err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.svc.Store.Transition(ctx, task.ID, fleet.StatusDone, "report verified"); err != nil {
+		e.t.Fatal(err)
+	}
+	got, err := e.svc.Store.GetTask(ctx, task.ID)
+	if err != nil || got.Shape != fleet.ShapeScout {
+		e.t.Fatalf("scout task: %+v, %v", got, err)
+	}
+	return got
+}
+
+func TestIssueSyncScoutReportDoesNotTalkAboutMerging(t *testing.T) {
+	e := newIssueSyncEnv(t)
+	task := e.scoutDone()
+	e.sync.Acceptance = func(context.Context, string) (acceptState, error) {
+		state := acceptStateOf("", "")
+		state.Items[0].Text, state.Items[0].Report = "first", acceptReportNeeds
+		state.Items[1].Text, state.Items[1].Report = "second", acceptReportExternal
+		state.Items[1].Blocker = &acceptBlocker{Missing: "a signed licence", Owner: "legal"}
+		return state, nil
+	}
+	res := e.run(task, IssueSyncOptions{})
+	if res.Stage != issueStageReport || res.Closed || !res.Settled || len(e.host.closed) != 0 {
+		t.Fatalf("scout report sync: %+v", res)
+	}
+	body := e.host.commentFor(task.ID)
+	contains(t, body, "研究報告已完成", "first：尚缺證據", "second：等待外部（a signed licence；負責: legal）", "維持開啟：研究任務只產出報告")
+	for _, bad := range []string{"合併", "分支", "信任模式"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("scout comment mentions %q:\n%s", bad, body)
+		}
+	}
+}
+
+func TestIssueSyncScoutReportWithoutItemReportListsTheItems(t *testing.T) {
+	e := newIssueSyncEnv(t)
+	task := e.scoutDone()
+	res := e.run(task, IssueSyncOptions{AuthorizeClose: true})
+	if res.Stage != issueStageReport || res.Closed {
+		t.Fatalf("scout report sync: %+v", res)
+	}
+	contains(t, e.host.commentFor(task.ID), "研究報告已完成", "仍未完成的項目", "- first", "- second")
+}
+
+func TestIssueSyncScoutReportOnClosedIssueSaysClosed(t *testing.T) {
+	e := newIssueSyncEnv(t)
+	task := e.scoutDone()
+	e.host.issues[213].State = "CLOSED"
+	res := e.run(task, IssueSyncOptions{})
+	if res.Closed || len(e.host.closed) != 0 {
+		t.Fatalf("scout sync closed an issue: %+v", res)
+	}
+	contains(t, e.host.commentFor(task.ID), "研究報告已完成", "- 已關閉")
+}
