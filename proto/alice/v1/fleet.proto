@@ -44,6 +44,9 @@ message FleetProject {
   google.protobuf.Timestamp updated_at = 13;
   // True when the project has a git remote (GitHub issue creation may be available).
   bool github_available = 14;
+  // True when the project's ship tasks wait for each other's result: while one
+  // is review_ready or needs_decision, no queued ship task of it starts.
+  bool serial = 15;
 }
 
 message FleetProjectList {
@@ -111,6 +114,10 @@ message FleetTask {
   // Commands the task's status would usually offer but that are not
   // possible now, each with the reason.
   repeated FleetBlockedAction blocked_actions = 37;
+  // Set on a queued ship task of a serial project that is held back: the
+  // task it waits on, and that task's issue number when it has one.
+  string waiting_on_task = 38;
+  int32 waiting_on_issue = 39;
 }
 
 // FleetBlockedAction is a command that cannot be carried out right now.
@@ -489,6 +496,8 @@ message FleetProjectRequest {
   string default_branch = 7;
   // Empty on update keeps the existing prefix.
   string branch_prefix = 8;
+  // See FleetProject.serial. Left out, it is false.
+  bool serial = 9;
 }
 
 // An open GitHub issue of a project, as offered for dispatch.

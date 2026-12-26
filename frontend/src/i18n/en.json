@@ -1082,6 +1082,8 @@
     "task": {
       "original_brief": "Original task brief",
       "startup_recovered": "Automatically resumed after a service restart",
+      "serial_wait": "Serial project: starts once {{task}} has landed.",
+      "serial_wait_open": "Open that task",
       "startup_resume_capped": "Automatic restart recovery limit reached. A decision is needed.",
       "back": "Back to the board",
       "not_found": "Task {{id}} was not found.",
@@ -1135,6 +1137,9 @@
       "default_branch": "Target branch",
       "branch_prefix": "Task branch prefix",
       "default_branch_help": "Only applies to tasks started after the change.",
+      "serial": "Serial: do not start the next ship task until the one before it has landed",
+      "serial_help": "When on, no queued ship task of this project starts while one is in review or needs a decision; it goes on once that one is approved, cancelled or discarded. Scouts are not affected. A task left waiting holds the whole project.",
+      "serial_direct_pr": "Note: in direct-pr mode a task is done once its pull request is open, so the next one starts before the merge; turn on direct_pr_done_on_merge to wait for it.",
       "max_concurrent": "Max concurrent",
       "task_budget": "Per-task budget (USD)",
       "daily_budget": "Daily budget (USD)",

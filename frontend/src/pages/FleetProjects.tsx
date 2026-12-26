@@ -168,6 +168,17 @@ function ProjectPanel({ project }: { project: FleetProject }) {
       </div>
       <p className="text-xs text-gray-500">{t("fleet.projects.default_branch_help")} {t(`fleet.trust_help.${draft.trust_mode}`)}</p>
 
+      <label className="flex items-start gap-2 text-xs text-gray-400">
+        <input type="checkbox" checked={draft.serial} onChange={(e) => set("serial", e.target.checked)} className="mt-0.5" data-testid="project-serial" />
+        <span>
+          <span className="text-gray-200">{t("fleet.projects.serial")}</span>
+          <span className="block text-gray-500">
+            {t("fleet.projects.serial_help")}
+            {draft.serial && draft.trust_mode === "direct-pr" && <> {t("fleet.projects.serial_direct_pr")}</>}
+          </span>
+        </span>
+      </label>
+
       {unverified && (
         <p className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning" data-testid="no-verify-warning">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
