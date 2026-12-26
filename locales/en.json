@@ -374,6 +374,7 @@
     "fleet_rerouted_scout": "ℹ️ Issue #{number} is marked as research, so a scout task was dispatched instead. It will not change any code.\nIf the issue does call for a code change, remove its research label or the [Research] marker in its title and dispatch again.",
     "fleet_no_verify_commands": "⛔ Not dispatched: project \"{project}\" has no verify commands, so the finished work could not be checked.\nAdd them on the dashboard's Projects page (one per line, such as a test or lint command), then dispatch again. For research, use /scout instead: it needs no verify commands.",
     "fleet_no_verify_commands_link": "Settings: {url}",
+    "fleet_dependency_open": "⛔ Not dispatched: #{number} says it depends on {waiting}, which are still open. A task started now would begin from a base without their work.\nDispatch it again once they are done. If it does not really depend on them, remove that line from the issue body. A /scout is not held by this.",
     "fleet_project_registered": "🚢 Registered as fleet project: {name} (trust mode: {mode})\nUse /project to view its settings and /project mode to change the trust mode.",
     "fleet_project_not_git": "ℹ️ This path is not a git repository, so it cannot take fleet tasks. Normal conversation is unaffected.",
     "fleet_project_info": "🚢 Project: {name} ({id})\n📁 Path: {path}\n🌿 Default branch: {branch}\n🔐 Trust mode: {mode}\n✅ Verify commands: {verify}\n⚙️ Max concurrent: {concurrent}\n\nSwitch project: /project <path>\nChange trust mode: /project mode <no-mistakes|direct-pr|local-only>",

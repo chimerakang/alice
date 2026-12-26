@@ -374,6 +374,7 @@
     "fleet_rerouted_scout": "ℹ️ Issue #{number} 標示為研究類，已改派調查任務（scout），不會產生程式變更。\n若這張 issue 其實要交付程式，請移除它的 research 標籤或標題中的 [Research] 後再派一次。",
     "fleet_no_verify_commands": "⛔ 沒有派工：專案「{project}」還沒有設定驗收指令，任務做完後無法自動檢查。\n請先在 Dashboard 的「專案管理」頁填入驗收指令（每行一個，例如測試或 lint 指令），再派一次。調查類的工作可以改用 /scout，不需要驗收指令。",
     "fleet_no_verify_commands_link": "設定頁：{url}",
+    "fleet_dependency_open": "⛔ 沒有派工：#{number} 的內文標明它相依於 {waiting}，這些 issue 還沒關閉，現在開工會從不含它們成果的基底做起。\n等它們完成後再派一次。如果其實不相依，請把 issue 內文裡那一行相依標記拿掉。調查類的工作可以改用 /scout，不受這個限制。",
     "fleet_project_registered": "🚢 已登記為 fleet 專案：{name}（信任模式：{mode}）\n可用 /project 查看設定，/project mode 調整信任模式。",
     "fleet_project_not_git": "ℹ️ 此路徑不是 git 存放庫，無法作為 fleet 專案派工；一般對話不受影響。",
     "fleet_project_info": "🚢 專案：{name}（{id}）\n📁 路徑：{path}\n🌿 預設分支：{branch}\n🔐 信任模式：{mode}\n✅ 驗收指令：{verify}\n⚙️ 並行上限：{concurrent}\n\n切換專案：/project <路徑>\n調整信任模式：/project mode <no-mistakes|direct-pr|local-only>",
