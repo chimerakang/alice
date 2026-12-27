@@ -140,6 +140,19 @@ export function taskElapsedMs(task: FleetTask, now: number = Date.now()): number
   return Math.max(0, end - start);
 }
 
+/**
+ * Whether the task used a backend that reports tokens and no amount, such as
+ * a Codex scout on a subscription: "$0.00" would read as free or as missed.
+ */
+export function costUnpriced(task: Pick<FleetTask, "cost_usd" | "input_tokens" | "output_tokens">): boolean {
+  return !(task.cost_usd > 0) && (task.input_tokens ?? 0) + (task.output_tokens ?? 0) > 0;
+}
+
+/** The task's token total, with thousands separators. */
+export function formatTokenTotal(task: Pick<FleetTask, "input_tokens" | "output_tokens">): string {
+  return ((task.input_tokens ?? 0) + (task.output_tokens ?? 0)).toLocaleString("en-US");
+}
+
 export function formatCost(usd: number): string {
   return `$${(Number.isFinite(usd) ? usd : 0).toFixed(2)}`;
 }

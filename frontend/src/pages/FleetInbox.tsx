@@ -7,7 +7,7 @@ import FleetActions from "@/components/fleet/FleetActions";
 import FleetUnavailable from "@/components/fleet/FleetUnavailable";
 import { fleetApi } from "@/lib/fleetApi";
 import { inboxContext, type InboxContextState } from "@/lib/fleetInbox";
-import { firstLine, formatCost, formatDuration, parsePayload, statusTone } from "@/lib/fleet";
+import { costUnpriced, firstLine, formatCost, formatDuration, parsePayload, statusTone } from "@/lib/fleet";
 import { useFleet } from "@/hooks/useFleet";
 import { useNow } from "@/hooks/useNow";
 import { selectInbox } from "@/stores/fleetStore";
@@ -109,7 +109,8 @@ function InboxItem({ task }: { task: FleetTask }) {
         </StatusBadge>
         <span className="text-xs text-gray-500">
           {task.project_name || task.project_id} · {t(`fleet.shape.${task.shape}`)} · {t(`fleet.trust.${task.trust_mode}`)} ·{" "}
-          {t("fleet.inbox.waiting", { time: formatDuration(waited) })} · {formatCost(task.cost_usd)}
+          {t("fleet.inbox.waiting", { time: formatDuration(waited) })} ·{" "}
+          {costUnpriced(task) ? t("fleet.task.cost_unpriced") : formatCost(task.cost_usd)}
         </span>
         {!!task.stale_days && (
           <span className="rounded border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-xs text-warning" data-testid="stale-marker">

@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Clock, Coins, GitPullRequest, Search, Ship } from "lucide-react";
 import StatusBadge from "@/components/StatusBadge";
 import LivenessDot from "@/components/fleet/LivenessDot";
-import { firstLine, formatCost, formatDuration, livenessStyle, statusLabelKey, statusTone, taskElapsedMs, waitingOnLabel } from "@/lib/fleet";
+import { costUnpriced, firstLine, formatCost, formatDuration, formatTokenTotal, livenessStyle, statusLabelKey, statusTone, taskElapsedMs, waitingOnLabel } from "@/lib/fleet";
 import { useNow } from "@/hooks/useNow";
 import type { FleetTask } from "@/types/fleet";
 
@@ -67,9 +67,13 @@ export default function FleetTaskCard({ task, showProject = true }: { task: Flee
           <Clock className="w-3 h-3" />
           {formatDuration(taskElapsedMs(task, now))}
         </span>
-        <span className="flex items-center gap-1 tabular-nums">
+        <span
+          className="flex items-center gap-1 tabular-nums"
+          title={costUnpriced(task) ? t("fleet.task.cost_unpriced_hint", { tokens: formatTokenTotal(task) }) : undefined}
+          data-testid="task-cost"
+        >
           <Coins className="w-3 h-3" />
-          {formatCost(task.cost_usd)}
+          {costUnpriced(task) ? t("fleet.task.cost_unpriced") : formatCost(task.cost_usd)}
         </span>
         {task.pr_number > 0 && (
           <span className="flex items-center gap-1">

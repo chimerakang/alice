@@ -1085,6 +1085,8 @@
       "startup_recovered": "服務重啟後已自動續跑",
       "serial_wait": "串列模式：等 {{task}} 落地後才開工。",
       "stale": "已等 {{count}} 天",
+      "cost_unpriced": "未計價",
+      "cost_unpriced_hint": "未計價：這個後端只回報用量（{{tokens}} tokens），沒有回報金額",
       "ended_outside_issue_closed": "外部已結案",
       "ended_outside_issue_closed_note": "這張 issue 在 Fleet 之外被關閉，任務隨之結束，沒有交付。",
       "ended_outside_pr_merged_note": "這件任務的 PR 在 Fleet 之外被合併，任務隨之完成。",

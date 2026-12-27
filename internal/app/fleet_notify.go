@@ -463,9 +463,7 @@ func (n *fleetNotices) deliverResult(ctx context.Context, key chatKey, task flee
 			b.WriteString("\n\n" + loc(key, map[string]string{"{branch}": task.Branch}))
 		}
 	}
-	b.WriteString("\n" + loc("fleet_card_meter", map[string]string{
-		"{elapsed}": fleetElapsed(task, time.Now()), "{cost}": fmt.Sprintf("%.2f", task.CostUSD),
-	}))
+	b.WriteString("\n" + fleetMeterLine(loc, task, time.Now()))
 
 	var buttons [][]fleetButton
 	if !landed {

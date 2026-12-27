@@ -3,6 +3,9 @@ package app
 import (
 	"context"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -176,6 +179,42 @@ func TestFleetEndedOutside(t *testing.T) {
 			if got := e.svc.endedOutside(ctx, c.task); got != c.want {
 				t.Errorf("%s (round %d): endedOutside = %q, want %q", c.name, round, got, c.want)
 			}
+		}
+	}
+}
+
+func TestFleetMeterLineForUnpricedUsage(t *testing.T) {
+	loc := func(key string, vars map[string]string) string { return testLocalize(0, key, vars) }
+	now := time.Now()
+	line := func(task fleet.Task) string { return fleetMeterLine(loc, task, now) }
+
+	priced := line(fleet.Task{InputTokens: 1000, OutputTokens: 50, CostUSD: 0.19})
+	if !strings.Contains(priced, "fleet_card_meter") || strings.Contains(priced, "unpriced") || !strings.Contains(priced, "0.19") {
+		t.Errorf("priced task: %q", priced)
+	}
+	// Tokens with no amount: a backend that reports usage only.
+	unpriced := line(fleet.Task{InputTokens: 74059, OutputTokens: 1972})
+	if !strings.Contains(unpriced, "fleet_card_meter_unpriced") || !strings.Contains(unpriced, "76031") {
+		t.Errorf("unpriced task: %q", unpriced)
+	}
+	// Nothing used yet: still a plain zero amount.
+	fresh := line(fleet.Task{})
+	if strings.Contains(fresh, "unpriced") || !strings.Contains(fresh, "0.00") {
+		t.Errorf("fresh task: %q", fresh)
+	}
+	for _, lang := range []string{"zh-TW", "en"} {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "locales", lang+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, l := range strings.Split(string(raw), "\n") {
+			if strings.Contains(l, `"fleet_card_meter_unpriced"`) {
+				found = strings.Contains(l, "{elapsed}") && strings.Contains(l, "{tokens}")
+			}
+		}
+		if !found {
+			t.Errorf("%s: fleet_card_meter_unpriced is missing or lacks its variables", lang)
 		}
 	}
 }

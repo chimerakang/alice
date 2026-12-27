@@ -90,3 +90,22 @@ describe("a task ended by something done outside the fleet", () => {
     expect(html).not.toContain("ended-outside");
   });
 });
+
+describe("a task whose backend reports tokens and no amount", () => {
+  beforeAll(async () => {
+    await i18n.changeLanguage("zh-TW");
+  });
+  const cost = (html: string) => html.match(/data-testid="task-cost"[^>]*>(?:<svg.*?<\/svg>)?([^<]*)</)?.[1];
+
+  it("says it is not priced instead of $0.00, with the tokens in the hint", () => {
+    const html = renderToStaticMarkup(<FleetTaskCard task={task({ cost_usd: 0, input_tokens: 74059, output_tokens: 1972 })} />);
+    expect(cost(html)).toBe("未計價");
+    expect(html).toContain("76,031 tokens");
+    expect(html).not.toContain("$0.00");
+  });
+
+  it("shows the amount for a priced task and for one that has used nothing", () => {
+    expect(cost(renderToStaticMarkup(<FleetTaskCard task={task({ cost_usd: 0.19, input_tokens: 1000, output_tokens: 50 })} />))).toBe("$0.19");
+    expect(cost(renderToStaticMarkup(<FleetTaskCard task={task({ cost_usd: 0, input_tokens: 0, output_tokens: 0 })} />))).toBe("$0.00");
+  });
+});
