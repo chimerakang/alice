@@ -458,3 +458,190 @@ func newTestI18nManager(t *testing.T) *I18nManager {
 	}
 	return i18n
 }
+
+// A page of tasks loads the children of all its tasks together. Every child
+// must still land under its own parent, in the order it had before, and a
+// page larger than one batch must lose nothing.
+func TestListUnifiedTaskGraphsFilesChildrenUnderTheirOwnTask(t *testing.T) {
+	s := newTestSQLiteStorage(t)
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	const tasks = unifiedTaskBatch + 20
+	for i := 0; i < tasks; i++ {
+		err := s.InsertDecisionLog(DecisionLog{
+			Timestamp:     base.Add(time.Duration(i) * time.Minute),
+			SessionID:     "sess-batch",
+			UserPrompt:    "goal " + strings.Repeat("x", i%3),
+			AgentResponse: "done",
+			ToolCalls: []ToolExecution{
+				{Timestamp: base.Add(time.Duration(i)*time.Minute + time.Second), ToolName: "first", Status: "success"},
+				{Timestamp: base.Add(time.Duration(i)*time.Minute + 2*time.Second), ToolName: "second", Status: "success"},
+			},
+			Outcome: ExecutionOutcome{Success: true, FilesChanged: []string{"a.go", "b.go"}},
+		})
+		if err != nil {
+			t.Fatalf("InsertDecisionLog %d: %v", i, err)
+		}
+	}
+
+	graphs, err := s.ListUnifiedTaskGraphs(UnifiedTaskQuery{Limit: tasks})
+	if err != nil {
+		t.Fatalf("ListUnifiedTaskGraphs: %v", err)
+	}
+	if len(graphs) != tasks {
+		t.Fatalf("got %d tasks, want %d", len(graphs), tasks)
+	}
+	for i, g := range graphs {
+		if i > 0 && g.StartedAt.After(graphs[i-1].StartedAt) {
+			t.Fatalf("task %d is newer than the one before it", i)
+		}
+		if g.Reviews == nil || len(g.SubTasks) != 1 {
+			t.Fatalf("task %s: %d sub-tasks, reviews nil %v", g.ID, len(g.SubTasks), g.Reviews == nil)
+		}
+		sub := g.SubTasks[0]
+		if sub.TaskID != g.ID {
+			t.Fatalf("task %s holds a sub-task of %s", g.ID, sub.TaskID)
+		}
+		if len(sub.ToolEvents) != 2 || sub.ToolEvents[0].ToolName != "first" || sub.ToolEvents[1].ToolName != "second" {
+			t.Fatalf("task %s: tool events %+v", g.ID, sub.ToolEvents)
+		}
+		for _, e := range sub.ToolEvents {
+			if e.SubTaskID != sub.ID {
+				t.Fatalf("sub-task %s holds an event of %s", sub.ID, e.SubTaskID)
+			}
+		}
+		if len(sub.Artifacts) != 2 || sub.Artifacts[0].Path != "a.go" || sub.Artifacts[0].SubTaskID != sub.ID {
+			t.Fatalf("task %s: artifacts %+v", g.ID, sub.Artifacts)
+		}
+	}
+}
+
+// A summary cuts the long texts and leaves the tool inputs out. Everything
+// a list counts or names is still there.
+func TestListUnifiedTaskGraphsSummary(t *testing.T) {
+	s := newTestSQLiteStorage(t)
+	long := strings.Repeat("字", unifiedTaskSummaryRunes+50)
+	err := s.InsertDecisionLog(DecisionLog{
+		Timestamp:     time.Now().UTC().Truncate(time.Second),
+		SessionID:     "sess-summary",
+		UserPrompt:    long,
+		AgentResponse: long,
+		ToolCalls: []ToolExecution{{
+			Timestamp: time.Now().UTC(), ToolName: "bash", Status: "success",
+			Input: map[string]interface{}{"cmd": strings.Repeat("y", 5000)},
+		}},
+		Outcome: ExecutionOutcome{Success: true, FilesChanged: []string{"a.go"}},
+	})
+	if err != nil {
+		t.Fatalf("InsertDecisionLog: %v", err)
+	}
+
+	full, err := s.ListUnifiedTaskGraphs(UnifiedTaskQuery{Limit: 1})
+	if err != nil || len(full) != 1 {
+		t.Fatalf("full: %v, %d tasks", err, len(full))
+	}
+	if full[0].Goal != long || !strings.Contains(full[0].SubTasks[0].ToolEvents[0].InputJSON, "yyyy") {
+		t.Fatal("the full view lost text")
+	}
+
+	sum, err := s.ListUnifiedTaskGraphs(UnifiedTaskQuery{Limit: 1, Summary: true})
+	if err != nil || len(sum) != 1 {
+		t.Fatalf("summary: %v, %d tasks", err, len(sum))
+	}
+	want := strings.Repeat("字", unifiedTaskSummaryRunes) + "…"
+	sub := sum[0].SubTasks[0]
+	if sum[0].Goal != want || sub.ResultText != want {
+		t.Fatalf("summary texts are %d and %d runes long", len([]rune(sum[0].Goal)), len([]rune(sub.ResultText)))
+	}
+	if len(sub.ToolEvents) != 1 || len(sub.Artifacts) != 1 {
+		t.Fatalf("summary: %d events, %d artifacts", len(sub.ToolEvents), len(sub.Artifacts))
+	}
+	e := sub.ToolEvents[0]
+	if e.ToolName != "bash" || e.Status != "success" || e.InputJSON != "" || e.SubTaskID != "" || sub.Artifacts[0].SubTaskID != "" {
+		t.Fatalf("summary event %+v, artifact %+v", e, sub.Artifacts[0])
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/tasks?view=summary", nil)
+	if q, err := parseUnifiedTaskQuery(req); err != nil || !q.Summary {
+		t.Fatalf("view=summary: %+v, %v", q, err)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/tasks", nil)
+	if q, err := parseUnifiedTaskQuery(req); err != nil || q.Summary {
+		t.Fatalf("no view: %+v, %v", q, err)
+	}
+}
+
+func TestDeleteDecisionLogsBySessionIDKeepsOtherSessions(t *testing.T) {
+	s := newTestSQLiteStorage(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// "sessAx" would match the pattern "sess_x" under LIKE; "sess_x2" shares the prefix.
+	sessions := []string{"sess_x", "sessAx", "sess_x2", "sess_"}
+	for _, session := range sessions {
+		for turn := 0; turn < 2; turn++ {
+			id := unifiedDecisionTaskID(DecisionLog{SessionID: session, Timestamp: now.Add(time.Duration(turn) * time.Second)})
+			if err := s.UpsertUnifiedTask(UnifiedTask{ID: id, Goal: session, Engine: "direct", Backend: "codex", Status: "done", StartedAt: now}); err != nil {
+				t.Fatalf("UpsertUnifiedTask %s: %v", id, err)
+			}
+		}
+	}
+
+	if err := s.DeleteDecisionLogsBySessionID("sess_x"); err != nil {
+		t.Fatalf("DeleteDecisionLogsBySessionID: %v", err)
+	}
+
+	rows, err := s.db.Query(`SELECT goal, COUNT(*) FROM tasks GROUP BY goal`)
+	if err != nil {
+		t.Fatalf("query tasks: %v", err)
+	}
+	defer rows.Close()
+	left := map[string]int{}
+	for rows.Next() {
+		var goal string
+		var n int
+		if err := rows.Scan(&goal, &n); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		left[goal] = n
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	if len(left) != 3 || left["sessAx"] != 2 || left["sess_x2"] != 2 || left["sess_"] != 2 {
+		t.Fatalf("only sess_x should be gone, left: %v", left)
+	}
+}
+
+func TestDeleteDecisionTasksUsesPrimaryKey(t *testing.T) {
+	s := newTestSQLiteStorage(t)
+	lower, upper := decisionTaskIDRange("sess-plan")
+
+	rows, err := s.db.Query(`EXPLAIN QUERY PLAN `+deleteDecisionTasksSQL, lower, upper)
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, notUsed int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notUsed, &detail); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	if len(plan) == 0 {
+		t.Fatal("no query plan")
+	}
+	// Cascades may add lines for child tables; the tasks table itself must be searched, not scanned.
+	for _, detail := range plan {
+		if strings.HasPrefix(detail, "SCAN tasks") {
+			t.Fatalf("delete scans the tasks table: %v", plan)
+		}
+	}
+	if !strings.Contains(strings.Join(plan, "\n"), "SEARCH tasks USING") {
+		t.Fatalf("delete does not search tasks by index: %v", plan)
+	}
+}

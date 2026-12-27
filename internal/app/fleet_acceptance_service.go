@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -92,6 +93,12 @@ func (e *acceptGateError) Is(t error) bool { return t == errAcceptConflict }
 // Acceptance returns the folded state, after taking in any run's report not
 // yet recorded.
 func (f *FleetService) Acceptance(ctx context.Context, taskID string) (acceptState, error) {
+	return f.acceptanceFrom(ctx, taskID, func() ([]fleet.Event, error) { return f.taskEvents(ctx, taskID) })
+}
+
+// acceptanceFrom is Acceptance for a caller that may already hold the
+// task's events.
+func (f *FleetService) acceptanceFrom(ctx context.Context, taskID string, taskEvents func() ([]fleet.Event, error)) (acceptState, error) {
 	if f.Accept == nil {
 		return acceptState{ReportedRuns: map[int]bool{}}, nil
 	}
@@ -103,7 +110,7 @@ func (f *FleetService) Acceptance(ctx context.Context, taskID string) (acceptSta
 	if !st.Structured {
 		return st, nil
 	}
-	events, err := f.taskEvents(ctx, taskID)
+	events, err := taskEvents()
 	if err != nil {
 		return st, err
 	}
@@ -175,7 +182,36 @@ func (f *FleetService) SeedCriteria(ctx context.Context, taskID, source string, 
 // DispatchIssue queues a ship or scout task for an issue like the fleet's
 // own dispatcher, and also keeps the criteria with their IDs and tells the
 // agent how to report on them. Anything but an issue goes to the Commander.
+//
+// A ship task for a project with no verify commands is refused with
+// fleet.ErrNoVerifyCommands when fleet.require_verify_commands is set.
+// Otherwise it is let through, as it always was.
+//
+// A ship task for a research issue (see FleetConfig.ResearchLabels) is
+// queued as a scout task instead: such an issue has nothing to deliver, so a
+// ship task for it ends with no change. The returned task's Shape says what
+// was queued, and the task records fleetEventDispatchRerouted.
+//
+// A ship task for an issue whose last ship task delivered nothing is refused
+// with errIssueRepeatNoOutput: the same task again is likely to end the same
+// way. DispatchIssueWith and ConfirmRepeat let it through.
 func (f *FleetService) DispatchIssue(ctx context.Context, actor fleet.Actor, req fleet.DispatchRequest) (fleet.Task, error) {
+	return f.DispatchIssueWith(ctx, actor, req, fleetDispatchOptions{})
+}
+
+// fleetDispatchOptions are the owner's answers to what a dispatch would
+// otherwise stop to ask.
+type fleetDispatchOptions struct {
+	// ConfirmRepeat dispatches a ship task for an issue even though the last
+	// one for it delivered nothing.
+	ConfirmRepeat bool
+}
+
+// DispatchIssueWith is DispatchIssue with the owner's confirmations.
+func (f *FleetService) DispatchIssueWith(ctx context.Context, actor fleet.Actor, req fleet.DispatchRequest, opts fleetDispatchOptions) (fleet.Task, error) {
+	if !f.Config.RequireVerifyCommands {
+		req.AllowUnverified = true
+	}
 	if req.Issue <= 0 || f.Accept == nil {
 		return f.Commander.Dispatch(ctx, actor, req)
 	}
@@ -186,12 +222,31 @@ func (f *FleetService) DispatchIssue(ctx context.Context, actor fleet.Actor, req
 	if err != nil {
 		return fleet.Task{}, err
 	}
+	if (req.Shape == "" || req.Shape == fleet.ShapeShip) && !req.AllowUnverified && len(project.VerifyCommands) == 0 {
+		return fleet.Task{}, fmt.Errorf("%w: %s", fleet.ErrNoVerifyCommands, project.ID)
+	}
 	issue, err := f.issueFetcher().Fetch(ctx, project.RepoPath, req.Issue)
 	if err != nil {
 		return fleet.Task{}, fmt.Errorf("fleet: load issue #%d: %w", req.Issue, err)
 	}
 	if strings.EqualFold(strings.TrimSpace(issue.State), "closed") {
 		return fleet.Task{}, fmt.Errorf("%w: #%d", fleet.ErrIssueClosed, req.Issue)
+	}
+	rerouted := ""
+	if req.Shape == "" || req.Shape == fleet.ShapeShip {
+		if rerouted = f.Config.researchIssueMatch(issue); rerouted != "" {
+			req.Shape = fleet.ShapeScout
+			if strings.EqualFold(strings.TrimSpace(f.Config.ScoutBackend), fleetBackendCodex) {
+				// A model picked for a ship task is not one the scout
+				// backend runs; let the scout use its own.
+				req.Model = ""
+			}
+		}
+	}
+	if req.Shape == "" || req.Shape == fleet.ShapeShip {
+		if err := f.checkIssueDependencies(ctx, project, req.Issue, issue); err != nil {
+			return fleet.Task{}, err
+		}
 	}
 	busy, err := f.Store.ListTasks(ctx, fleet.TaskFilter{ProjectID: req.ProjectID, Statuses: []fleet.Status{
 		fleet.StatusQueued, fleet.StatusRunning, fleet.StatusVerifying, fleet.StatusReviewReady, fleet.StatusNeedsDecision,
@@ -202,6 +257,15 @@ func (f *FleetService) DispatchIssue(ctx context.Context, actor fleet.Actor, req
 	for _, o := range busy {
 		if o.Source.Kind == fleet.SourceIssue && o.Source.IssueNumber == req.Issue {
 			return fleet.Task{}, fmt.Errorf("%w: #%d is being handled by task %s (%s)", fleet.ErrIssueBusy, req.Issue, o.ID, o.Status)
+		}
+	}
+	if (req.Shape == "" || req.Shape == fleet.ShapeShip) && !opts.ConfirmRepeat {
+		last, empty, err := f.lastShipDeliveredNothing(ctx, req.ProjectID, req.Issue)
+		if err != nil {
+			return fleet.Task{}, err
+		}
+		if empty {
+			return fleet.Task{}, &issueRepeatError{Issue: req.Issue, TaskID: last.ID}
 		}
 	}
 	criteria := openCriteria(issue)
@@ -218,12 +282,134 @@ func (f *FleetService) DispatchIssue(ctx context.Context, actor fleet.Actor, req
 		items = append(items, map[string]string{"id": c.ID, "text": c.Text})
 	}
 	_, _ = f.Store.AppendEvent(ctx, task.ID, fleet.EventIssueLinked, map[string]any{"number": req.Issue, "title": issue.Title, "items": items})
+	if rerouted != "" {
+		_, _ = f.Store.AppendEvent(ctx, task.ID, fleetEventDispatchRerouted, map[string]any{
+			"from": fleet.ShapeShip, "to": fleet.ShapeScout, "reason": issueGateReasonResearch, "matched": rerouted,
+		})
+	}
 	if err := f.SeedCriteria(ctx, task.ID, "dispatch", criteria); err != nil {
 		return task, err
 	}
 	f.Scheduler.Kick()
 	return task, nil
 }
+
+// errIssueRepeatNoOutput is what a refused dispatch matches when the last ship
+// task for the issue delivered nothing and the owner has not confirmed
+// another.
+var errIssueRepeatNoOutput = errors.New("fleet: the last task for this issue delivered nothing")
+
+// issueRepeatError names the earlier task that delivered nothing.
+type issueRepeatError struct {
+	Issue  int
+	TaskID string
+}
+
+func (e *issueRepeatError) Error() string {
+	return fmt.Sprintf("the last task for #%d (%s) delivered nothing", e.Issue, e.TaskID)
+}
+
+func (e *issueRepeatError) Is(target error) bool { return target == errIssueRepeatNoOutput }
+
+// fleetNothingDeliveredReason starts the status reason alice-core's Deliverer
+// gives a ship task whose branch holds no change.
+const fleetNothingDeliveredReason = "nothing to deliver"
+
+// lastShipDeliveredNothing finds the most recent finished ship task for the
+// issue and reports whether it stopped with nothing to deliver. A task that
+// later delivered something is done, not cancelled or failed, and does not
+// count; nor does an earlier empty task once a later one has run.
+func (f *FleetService) lastShipDeliveredNothing(ctx context.Context, projectID string, issue int) (fleet.Task, bool, error) {
+	finished, err := f.Store.ListTasks(ctx, fleet.TaskFilter{ProjectID: projectID, Statuses: []fleet.Status{
+		fleet.StatusCancelled, fleet.StatusFailed, fleet.StatusDone,
+	}})
+	if err != nil {
+		return fleet.Task{}, false, err
+	}
+	var last fleet.Task
+	for _, t := range finished {
+		if t.Shape != fleet.ShapeShip || t.Source.Kind != fleet.SourceIssue || t.Source.IssueNumber != issue {
+			continue
+		}
+		if last.ID == "" || t.CreatedAt.After(last.CreatedAt) {
+			last = t
+		}
+	}
+	if last.ID == "" || last.Status == fleet.StatusDone {
+		return last, false, nil
+	}
+	events, err := f.Store.ListEvents(ctx, last.ID, 0, 0)
+	if err != nil {
+		return last, false, err
+	}
+	for _, ev := range events {
+		if ev.Type != fleet.EventStatus {
+			continue
+		}
+		var body struct {
+			Reason string `json:"reason"`
+		}
+		if json.Unmarshal(ev.Payload, &body) == nil && strings.HasPrefix(body.Reason, fleetNothingDeliveredReason) {
+			return last, true, nil
+		}
+	}
+	return last, false, nil
+}
+
+// errIssueDependencyOpen is what a refused dispatch matches when the issue
+// says it depends on issues that are still open.
+var errIssueDependencyOpen = errors.New("fleet: issue depends on open issues")
+
+// issueDependencyError names the open issues a dispatch waits on.
+type issueDependencyError struct {
+	Issue   int
+	Waiting []int
+}
+
+func (e *issueDependencyError) Error() string {
+	return fmt.Sprintf("#%d waits on %s", e.Issue, issueRefs(e.Waiting))
+}
+
+func (e *issueDependencyError) Is(target error) bool { return target == errIssueDependencyOpen }
+
+// issueRefs writes issue numbers as "#1, #2".
+func issueRefs(numbers []int) string {
+	refs := make([]string, len(numbers))
+	for i, n := range numbers {
+		refs[i] = "#" + strconv.Itoa(n)
+	}
+	return strings.Join(refs, ", ")
+}
+
+// checkIssueDependencies refuses a ship task for an issue whose body says it
+// depends on issues that are still open: the task would start from a base
+// without their work. The body's lines are read as a milestone batch reads
+// them (see fleetMilestoneConfig.DependencyMarkers), so a single dispatch
+// and a batch agree on what waits. A dependency closed for any reason no
+// longer holds the issue: nothing more will come from it.
+func (f *FleetService) checkIssueDependencies(ctx context.Context, project fleet.Project, number int, issue *ghissue.IssueContext) error {
+	var waiting []int
+	for _, dep := range parseDependencies(issue.Body, f.Config.Milestone.withDefaults().DependencyMarkers) {
+		if dep == number {
+			continue
+		}
+		other, err := f.issueFetcher().Fetch(ctx, project.RepoPath, dep)
+		if err != nil {
+			return fmt.Errorf("fleet: read #%d, which #%d depends on: %w", dep, number, err)
+		}
+		if !strings.EqualFold(strings.TrimSpace(other.State), "closed") {
+			waiting = append(waiting, dep)
+		}
+	}
+	if len(waiting) > 0 {
+		return &issueDependencyError{Issue: number, Waiting: waiting}
+	}
+	return nil
+}
+
+// fleetEventDispatchRerouted records a task queued in another shape than the
+// one asked for, and why.
+const fleetEventDispatchRerouted = "dispatch.rerouted"
 
 const fleetShipDeliveryInstructions = `Fleet delivery rules:
 Keep all changes in this task's worktree. Do not push commits, open or merge pull requests, or write to issues or other remote services. Fleet handles repository delivery. If the task requires any other remote write, list it in your final report as a proposed action with its target and reason, and leave it for the owner to review. Read-only remote queries are allowed. If you need an unavailable credential, report the blocker without searching for credentials outside the worktree.`
@@ -465,11 +651,88 @@ func (f *FleetService) noChanges(ctx context.Context, task fleet.Task) bool {
 		return false
 	}
 	d, err := f.Commander.TaskDiff(ctx, task.ID)
-	if err != nil {
+	return err == nil && diffIsEmpty(d)
+}
+
+// noChangesShared is noChanges for a page: it shares the read with the
+// other requests of the same view.
+func (f *FleetService) noChangesShared(ctx context.Context, task fleet.Task) bool {
+	if task.Shape != fleet.ShapeShip {
 		return false
 	}
-	_, _, _, ok := parseDiffStat(d.Stat)
-	return !ok && len(d.Untracked) == 0 && strings.TrimSpace(d.Patch) == ""
+	d, err := f.SharedDiff(ctx, task.ID)
+	return err == nil && diffIsEmpty(d)
+}
+
+// fleetNoChangesTTL is how long a list trusts what it learned about a branch
+// before reading it again.
+const fleetNoChangesTTL = 30 * time.Second
+
+type fleetNoChangesEntry struct {
+	stamp      time.Time // the task's updated_at when it was read
+	read       time.Time
+	nothing    bool
+	refreshing bool
+}
+
+// noChangesRemembered is noChanges for a list of tasks. A list must not wait
+// on git: on a busy host each of the several commands behind one answer can
+// take seconds. So only the first question about a task, or the first since
+// the task changed, waits. After that the last answer is given at once, and
+// one older than fleetNoChangesTTL is read again in the background for the
+// next list. A task waiting for review has no agent running in its
+// checkout, so the answer rarely moves; and it only decides which buttons a
+// list shows, since every command checks afresh.
+func (f *FleetService) noChangesRemembered(ctx context.Context, task fleet.Task) bool {
+	return f.rememberNoChanges(ctx, task, f.noChangesShared)
+}
+
+func (f *FleetService) rememberNoChanges(ctx context.Context, task fleet.Task, read func(context.Context, fleet.Task) bool) bool {
+	f.noChangesMu.Lock()
+	e, known := f.noChangesSeen[task.ID]
+	if known && e.stamp.Equal(task.UpdatedAt) {
+		if time.Since(e.read) >= fleetNoChangesTTL && !e.refreshing {
+			e.refreshing = true
+			f.noChangesSeen[task.ID] = e
+			f.noChangesReads.Add(1)
+			go func() {
+				defer f.noChangesReads.Done()
+				bg, cancel := context.WithTimeout(context.Background(), fleetWebTimeout)
+				defer cancel()
+				f.storeNoChanges(task, read(bg, task), bg.Err() == nil)
+			}()
+		}
+		f.noChangesMu.Unlock()
+		return e.nothing
+	}
+	f.noChangesMu.Unlock()
+
+	nothing := read(ctx, task)
+	// A read cut short says nothing about the branch.
+	f.storeNoChanges(task, nothing, ctx.Err() == nil)
+	return nothing
+}
+
+// storeNoChanges keeps an answer, unless the read behind it was cut short
+// or a newer state of the task has been recorded meanwhile.
+func (f *FleetService) storeNoChanges(task fleet.Task, nothing, complete bool) {
+	f.noChangesMu.Lock()
+	defer f.noChangesMu.Unlock()
+	e, known := f.noChangesSeen[task.ID]
+	if known && e.stamp.After(task.UpdatedAt) {
+		return
+	}
+	if !complete {
+		if known && e.stamp.Equal(task.UpdatedAt) {
+			e.refreshing = false
+			f.noChangesSeen[task.ID] = e
+		}
+		return
+	}
+	if f.noChangesSeen == nil {
+		f.noChangesSeen = map[string]fleetNoChangesEntry{}
+	}
+	f.noChangesSeen[task.ID] = fleetNoChangesEntry{stamp: task.UpdatedAt, read: time.Now(), nothing: nothing}
 }
 
 // Pass sends a blocked task to review without its automatic verification.
@@ -505,9 +768,16 @@ func (f *FleetService) CheckClose(ctx context.Context, taskID string) (acceptGat
 	if err != nil {
 		return acceptGate{}, false, err
 	}
-	evidenceOnly := task.PRNumber == 0 && st.Structured && f.noChanges(ctx, task)
+	gate, evidenceOnly := closeGate(task, st, func() bool { return f.noChanges(ctx, task) })
+	return gate, evidenceOnly, nil
+}
+
+// closeGate is the closing rule itself. noChanges is asked only when the
+// answer matters.
+func closeGate(task fleet.Task, st acceptState, noChanges func() bool) (acceptGate, bool) {
+	evidenceOnly := task.PRNumber == 0 && st.Structured && noChanges()
 	done := evidenceOnly || !task.TrustMode.NeedsRemote() || (task.PRNumber > 0 && task.PRURL != "")
-	return evaluateAcceptGate(st, done), evidenceOnly, nil
+	return evaluateAcceptGate(st, done), evidenceOnly
 }
 
 // Approve lands a task, once every required item is approved and the

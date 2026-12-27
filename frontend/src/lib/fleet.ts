@@ -58,6 +58,11 @@ export function isFinished(status: FleetStatus): boolean {
 
 export type FleetTone = "success" | "error" | "warning" | "info" | "neutral";
 
+/** The i18n key of the task's status label; a task ended by a closed issue has its own. */
+export function statusLabelKey(task: Pick<FleetTask, "status" | "ended_outside">): string {
+  return task.ended_outside === "issue_closed" ? "fleet.task.ended_outside_issue_closed" : `fleet.status.${task.status}`;
+}
+
 export function statusTone(status: FleetStatus): FleetTone {
   switch (status) {
     case "running":
@@ -133,6 +138,19 @@ export function taskElapsedMs(task: FleetTask, now: number = Date.now()): number
   if (task.finished_at) end = Date.parse(task.finished_at);
   else if (!isActive(task.status) && task.updated_at) end = Date.parse(task.updated_at);
   return Math.max(0, end - start);
+}
+
+/**
+ * Whether the task used a backend that reports tokens and no amount, such as
+ * a Codex scout on a subscription: "$0.00" would read as free or as missed.
+ */
+export function costUnpriced(task: Pick<FleetTask, "cost_usd" | "input_tokens" | "output_tokens">): boolean {
+  return !(task.cost_usd > 0) && (task.input_tokens ?? 0) + (task.output_tokens ?? 0) > 0;
+}
+
+/** The task's token total, with thousands separators. */
+export function formatTokenTotal(task: Pick<FleetTask, "input_tokens" | "output_tokens">): string {
+  return ((task.input_tokens ?? 0) + (task.output_tokens ?? 0)).toLocaleString("en-US");
 }
 
 export function formatCost(usd: number): string {
@@ -350,4 +368,10 @@ export function runsFromEvents(task: FleetTask, events: FleetEvent[]): DecisionL
       model: task.model,
     } as DecisionLog;
   });
+}
+
+/** What a held task waits on, as a list or page names it: the issue when there is one. */
+export function waitingOnLabel(task: Pick<FleetTask, "waiting_on_task" | "waiting_on_issue">): string {
+  if (!task.waiting_on_task) return "";
+  return task.waiting_on_issue ? `#${task.waiting_on_issue}` : task.waiting_on_task.slice(0, 8);
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -102,6 +103,9 @@ func ghOutput(ctx context.Context, projectDir string, timeout time.Duration, arg
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "gh", args...)
 	cmd.Dir = projectDir
+	if extra := ghTokens.env(); len(extra) > 0 {
+		cmd.Env = append(os.Environ(), extra...)
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

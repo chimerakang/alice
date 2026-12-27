@@ -227,6 +227,44 @@ func TestIssueSyncCancelledTaskStopsSayingItRuns(t *testing.T) {
 	}
 }
 
+// The reconciler cancels a waiting task because its issue was closed.
+func TestIssueSyncCancelledTaskReportsClosedIssue(t *testing.T) {
+	e := newIssueSyncEnv(t)
+	ctx := context.Background()
+	task := e.task(213, fleet.TrustLocalOnly, &yes, toReview...)
+	e.run(task, IssueSyncOptions{})
+	e.host.issues[213].State = "CLOSED"
+	if _, err := e.svc.Store.Transition(ctx, task.ID, fleet.StatusCancelled, "issue #213 was closed outside the fleet"); err != nil {
+		t.Fatal(err)
+	}
+
+	// While the issue cannot be read, its state must not be guessed.
+	issue, before := e.host.issues[213], e.host.commentFor(task.ID)
+	delete(e.host.issues, 213)
+	if _, err := e.sync.Sync(ctx, task.ID, IssueSyncOptions{}); err == nil {
+		t.Fatal("expected the failed read to be reported")
+	}
+	if got := e.host.commentFor(task.ID); got != before {
+		t.Fatalf("comment changed without knowing the issue's state:\n%s", got)
+	}
+
+	e.host.issues[213] = issue
+	e.sync.Reconcile(ctx)
+	body := e.host.commentFor(task.ID)
+	contains(t, body, "任務已取消", "已關閉")
+	if strings.Contains(body, "維持開啟") {
+		t.Errorf("comment says a closed issue is open:\n%s", body)
+	}
+	if len(e.host.closed) != 0 {
+		t.Fatal("cancelling must not close the issue")
+	}
+	writes := e.host.writes
+	e.sync.Reconcile(ctx)
+	if e.host.writes != writes {
+		t.Fatal("a settled cancellation was written again")
+	}
+}
+
 func TestIssueSyncCancelledWhileQueuedStaysSilent(t *testing.T) {
 	e := newIssueSyncEnv(t)
 	task := e.task(213, fleet.TrustDirectPR, nil, fleet.StatusCancelled)
@@ -699,4 +737,130 @@ func TestIssueSyncExternallyMergedTaskWaitsForStructuredAcceptance(t *testing.T)
 	if !result.Closed || got.Status != fleet.StatusDone {
 		t.Fatalf("expected completed task and closed issue after approval, got status %s, result %+v", got.Status, result)
 	}
+}
+
+// scoutDone turns an issue task into a finished scout task.
+func (e *issueSyncEnv) scoutDone(beforeDone ...func(fleet.Task)) fleet.Task {
+	e.t.Helper()
+	ctx := context.Background()
+	task := e.task(213, fleet.TrustDirectPR, nil, fleet.StatusRunning, fleet.StatusVerifying)
+	for _, f := range beforeDone {
+		f(task)
+	}
+	if _, err := e.storage.db.Exec(`UPDATE fleet_tasks SET shape = ? WHERE id = ?`, string(fleet.ShapeScout), task.ID); err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.svc.Store.Transition(ctx, task.ID, fleet.StatusDone, "report verified"); err != nil {
+		e.t.Fatal(err)
+	}
+	got, err := e.svc.Store.GetTask(ctx, task.ID)
+	if err != nil || got.Shape != fleet.ShapeScout {
+		e.t.Fatalf("scout task: %+v, %v", got, err)
+	}
+	return got
+}
+
+func TestIssueSyncScoutReportDoesNotTalkAboutMerging(t *testing.T) {
+	e := newIssueSyncEnv(t)
+	task := e.scoutDone()
+	e.sync.Acceptance = func(context.Context, string) (acceptState, error) {
+		state := acceptStateOf("", "")
+		state.Items[0].Text, state.Items[0].Report = "first", acceptReportNeeds
+		state.Items[1].Text, state.Items[1].Report = "second", acceptReportExternal
+		state.Items[1].Blocker = &acceptBlocker{Missing: "a signed licence", Owner: "legal"}
+		return state, nil
+	}
+	res := e.run(task, IssueSyncOptions{})
+	if res.Stage != issueStageReport || res.Closed || !res.Settled || len(e.host.closed) != 0 {
+		t.Fatalf("scout report sync: %+v", res)
+	}
+	body := e.host.commentFor(task.ID)
+	contains(t, body, "研究報告已完成", "first：尚缺證據", "second：等待外部（a signed licence；負責: legal）", "維持開啟：研究任務只產出報告")
+	for _, bad := range []string{"合併", "分支", "信任模式"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("scout comment mentions %q:\n%s", bad, body)
+		}
+	}
+}
+
+func TestIssueSyncScoutReportWithoutItemReportListsTheItems(t *testing.T) {
+	e := newIssueSyncEnv(t)
+	task := e.scoutDone()
+	res := e.run(task, IssueSyncOptions{AuthorizeClose: true})
+	if res.Stage != issueStageReport || res.Closed {
+		t.Fatalf("scout report sync: %+v", res)
+	}
+	contains(t, e.host.commentFor(task.ID), "研究報告已完成", "仍未完成的項目", "- first", "- second")
+}
+
+func TestIssueSyncScoutReportOnClosedIssueSaysClosed(t *testing.T) {
+	e := newIssueSyncEnv(t)
+	task := e.scoutDone()
+	e.host.issues[213].State = "CLOSED"
+	res := e.run(task, IssueSyncOptions{})
+	if res.Closed || len(e.host.closed) != 0 {
+		t.Fatalf("scout sync closed an issue: %+v", res)
+	}
+	contains(t, e.host.commentFor(task.ID), "研究報告已完成", "- 已關閉")
+}
+
+// A Codex scout's report reaches the issue through the real path: the final
+// message is read, its per-item block recorded, and the comment built from it.
+func TestIssueSyncCodexScoutReportReachesTheIssue(t *testing.T) {
+	e := newIssueSyncEnv(t)
+	if e.svc.Accept == nil {
+		t.Fatal("test service has no acceptance log")
+	}
+	e.sync.Acceptance = e.svc.Acceptance
+	ctx := context.Background()
+	report := "Findings.\n\n```acceptance-report\n{\"items\":[" +
+		"{\"id\":\"item-1\",\"status\":\"needs_evidence\",\"note\":\"no samples\"}," +
+		"{\"id\":\"item-2\",\"status\":\"awaiting_external\",\"blocker\":{\"missing\":\"a signed licence\",\"owner\":\"legal\"}}" +
+		"]}\n```"
+	task := e.scoutDone(func(task fleet.Task) {
+		criteria := acceptCriteriaEntry{Version: 1, Items: []acceptCriterion{{ID: "item-1", Text: "first"}, {ID: "item-2", Text: "second"}}}
+		if err := e.svc.Accept.append(ctx, task.ID, acceptKindCriteria, 0, "system", criteria); err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range []struct {
+			kind    string
+			payload any
+		}{
+			{fleet.EventAgentText, map[string]string{"text": report}},
+			{fleet.EventAgentResult, map[string]any{"backend": "codex", "input_tokens": 10, "output_tokens": 2}},
+		} {
+			if _, err := e.svc.Store.AppendEvent(ctx, task.ID, ev.kind, ev.payload); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	res := e.run(task, IssueSyncOptions{})
+	if res.Stage != issueStageReport {
+		t.Fatalf("stage: %+v", res)
+	}
+	body := e.host.commentFor(task.ID)
+	contains(t, body, "逐項回報", "first：尚缺證據", "second：等待外部（a signed licence；負責: legal）")
+	if strings.Contains(body, "報告未提及") {
+		t.Errorf("reported items shown as not mentioned:\n%s", body)
+	}
+}
+
+func TestIssueSyncScoutReportNotMentionedOnlyBesideReportedItems(t *testing.T) {
+	e := newIssueSyncEnv(t)
+	task := e.scoutDone()
+	state := acceptStateOf("", "")
+	state.Items[0].Text, state.Items[0].Report = "first", acceptReportNone
+	state.Items[1].Text, state.Items[1].Report = "second", acceptReportNone
+	e.sync.Acceptance = func(context.Context, string) (acceptState, error) { return state, nil }
+
+	e.run(task, IssueSyncOptions{})
+	body := e.host.commentFor(task.ID)
+	contains(t, body, "仍未完成的項目", "- first", "- second")
+	if strings.Contains(body, "報告未提及") || strings.Contains(body, "逐項回報") {
+		t.Errorf("an unread report is described per item:\n%s", body)
+	}
+
+	state.Items[1].Report = acceptReportNeeds
+	e.run(task, IssueSyncOptions{})
+	contains(t, e.host.commentFor(task.ID), "first：報告未提及", "second：尚缺證據")
 }

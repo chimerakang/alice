@@ -301,6 +301,10 @@ func TestFleetResultButtonsByTrustMode(t *testing.T) {
 			[]string{"fleet:approve:" + id}, "fleet_result_next_no_mistakes"},
 		{"direct-pr done with its PR open", fleet.Task{Status: fleet.StatusDone, TrustMode: fleet.TrustDirectPR, PRNumber: 9},
 			[]string{"fleet:merge:" + id}, "fleet_result_next_direct_pr"},
+		{"direct-pr under review with its PR open", fleet.Task{Status: fleet.StatusReviewReady, Shape: fleet.ShapeShip, TrustMode: fleet.TrustDirectPR, PRNumber: 9, PRURL: "https://example.test/pull/9"},
+			[]string{"fleet:merge:" + id, "fleet:pdiscard:" + id}, "fleet_result_next_direct_pr_review"},
+		{"direct-pr under review before its PR is open", fleet.Task{Status: fleet.StatusReviewReady, Shape: fleet.ShapeShip, TrustMode: fleet.TrustDirectPR},
+			[]string{"fleet:pdiscard:" + id}, ""},
 		{"done and landed", fleet.Task{Status: fleet.StatusDone, TrustMode: fleet.TrustLocalOnly}, nil, ""},
 	}
 	for _, c := range cases {
@@ -312,6 +316,13 @@ func TestFleetResultButtonsByTrustMode(t *testing.T) {
 		if got := fleetResultNextKey(c.task); got != c.next {
 			t.Errorf("%s: next = %q, want %q", c.name, got, c.next)
 		}
+	}
+	// With acceptance items still open the merge button is held back, and
+	// the task can still be discarded.
+	open := fleet.Task{ID: id, Status: fleet.StatusReviewReady, Shape: fleet.ShapeShip, TrustMode: fleet.TrustDirectPR, PRNumber: 9, PRURL: "https://example.test/pull/9"}
+	held := e.notices.resultButtons(loc, open, fleetTaskActions(fleetActionInput{Task: open, Accept: acceptStateOf(acceptDecisionPending, acceptDecisionApproved)}))
+	if got := buttonData(held); strings.Join(got, " ") != "fleet:pdiscard:"+id {
+		t.Errorf("direct-pr with open items: buttons = %v", got)
 	}
 	// The no-mistakes button says what it does.
 	b := e.notices.resultButtons(loc, fleet.Task{ID: id, Status: fleet.StatusReviewReady, TrustMode: fleet.TrustNoMistakes}, fleetAllowAll())

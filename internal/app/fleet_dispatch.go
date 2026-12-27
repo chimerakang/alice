@@ -22,6 +22,8 @@ type fleetDispatchArgs struct {
 	Model string
 	// BudgetUSD caps this task's total cost, or 0 for the default.
 	BudgetUSD float64
+	// Again confirms a ship task for an issue whose last one delivered nothing.
+	Again bool
 }
 
 // Dispatch parse errors. Each is also the i18n key of its message.
@@ -44,6 +46,7 @@ var (
 //	#<number>              a task from a GitHub issue
 //	--model <name>         run this task on another model
 //	--budget <usd>         cap this task's total cost, e.g. 5, $5, 2.50
+//	--again                dispatch an issue whose last task delivered nothing
 //
 // Flags may appear anywhere, as "--flag value" or "--flag=value". Everything
 // else, line breaks included, is the goal; other words starting with "--"
@@ -59,6 +62,12 @@ func parseFleetDispatch(text string) (fleetDispatchArgs, error) {
 	for i := 0; i < len(tokens); i++ {
 		token := text[tokens[i][0]:tokens[i][1]]
 		name, value, hasValue := strings.Cut(strings.TrimPrefix(token, "--"), "=")
+		if token == "--again" {
+			args.Again = true
+			goal.WriteString(text[kept:tokens[i][0]])
+			kept = tokens[i][1]
+			continue
+		}
 		if !strings.HasPrefix(token, "--") || (name != "model" && name != "budget") {
 			continue
 		}
@@ -168,12 +177,47 @@ func (t *TelegramBot) fleetDispatchOne(ctx context.Context, key chatKey, userID 
 		Shape:     shape,
 		Model:     args.Model,
 		Budget:    fleet.Limit{CostUSD: args.BudgetUSD},
-	})
+	}, fleetDispatchOptions{ConfirmRepeat: args.Again})
 	if err != nil {
-		t.send(key, t.fleetMsg(key.chatID, "fleet_error", map[string]string{"{error}": err.Error()}))
+		t.send(key, t.fleetDispatchError(key, project, err))
 		return
 	}
+	if shape == fleet.ShapeShip && task.Shape == fleet.ShapeScout && args.Issue > 0 {
+		t.send(key, t.fleetMsg(key.chatID, "fleet_rerouted_scout", map[string]string{"{number}": strconv.Itoa(args.Issue)}))
+	}
 	t.fleetPostCard(ctx, key, task)
+}
+
+// fleetProjectsPath is the dashboard page where a project's verify commands
+// are set.
+const fleetProjectsPath = "/fleet/projects"
+
+// fleetDispatchError words a refused dispatch. A project with no verify
+// commands gets the reason and where to set them instead of the raw error,
+// and an issue waiting on others gets which ones.
+func (t *TelegramBot) fleetDispatchError(key chatKey, project fleet.Project, err error) string {
+	var dep *issueDependencyError
+	if errors.As(err, &dep) {
+		return t.fleetMsg(key.chatID, "fleet_dependency_open", map[string]string{
+			"{number}": strconv.Itoa(dep.Issue), "{waiting}": issueRefs(dep.Waiting),
+		})
+	}
+	var repeat *issueRepeatError
+	if errors.As(err, &repeat) {
+		return t.fleetMsg(key.chatID, "fleet_repeat_no_output", map[string]string{
+			"{number}": strconv.Itoa(repeat.Issue), "{task}": repeat.TaskID,
+		})
+	}
+	if !errors.Is(err, fleet.ErrNoVerifyCommands) {
+		return t.fleetMsg(key.chatID, "fleet_error", map[string]string{"{error}": err.Error()})
+	}
+	msg := t.fleetMsg(key.chatID, "fleet_no_verify_commands", map[string]string{"{project}": project.Name})
+	if t.fleet != nil {
+		if base := strings.TrimRight(strings.TrimSpace(t.fleet.Config.DashboardURL), "/"); base != "" {
+			msg += "\n" + t.fleetMsg(key.chatID, "fleet_no_verify_commands_link", map[string]string{"{url}": base + fleetProjectsPath})
+		}
+	}
+	return msg
 }
 
 // fleetPostCard answers with the task's card, or with a plain line if the

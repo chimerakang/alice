@@ -429,7 +429,7 @@ function TaskHistory({ taskId, task: sourceTask }: { taskId: string; task?: Herm
     setLoading(true);
     setError(null);
     Promise.all([
-      api.getTaskDecisions({ limit: 2000 }),
+      api.getTaskDecisions({ taskId, limit: 1 }),
       api.getHermesSnapshots(taskId),
       api.getRuntimeEvents({ taskId, type: "GraphNodeEvent", limit: 200 }),
       api.getRuntimeEvents({ taskId, type: "IssueFSMTransition", limit: 50 }),

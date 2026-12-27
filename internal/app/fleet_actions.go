@@ -214,6 +214,18 @@ func fleetApproveBlock(in fleetActionInput) (fleetActionBlock, bool) {
 
 // TaskActions works out what a task allows right now.
 func (f *FleetService) TaskActions(ctx context.Context, task fleet.Task) fleetActionSet {
+	return f.taskActions(ctx, task, f.noChanges)
+}
+
+// TaskActionsForList is TaskActions for a page of tasks. Whether a branch
+// holds any work is read from git, several commands per task; a list asks
+// that of every task waiting for review each time it loads, so here the
+// answer is remembered for a short while. A command still checks afresh.
+func (f *FleetService) TaskActionsForList(ctx context.Context, task fleet.Task) fleetActionSet {
+	return f.taskActions(ctx, task, f.noChangesRemembered)
+}
+
+func (f *FleetService) taskActions(ctx context.Context, task fleet.Task, noChanges func(context.Context, fleet.Task) bool) fleetActionSet {
 	in := fleetActionInput{Task: task}
 	if (task.Status == fleet.StatusReviewReady || task.Status == fleet.StatusDone) && task.PRNumber > 0 && f.Store != nil {
 		landed, err := issueSyncPRLanded(ctx, f.Store, task)
@@ -233,7 +245,7 @@ func (f *FleetService) TaskActions(ctx context.Context, task fleet.Task) fleetAc
 		}
 		in.Accept = st
 		if task.Status == fleet.StatusReviewReady && task.PRNumber == 0 && in.Accept.Structured && task.TrustMode.NeedsRemote() {
-			in.EvidenceOnly = f.noChanges(ctx, task)
+			in.EvidenceOnly = noChanges(ctx, task)
 		}
 	case fleet.StatusDone:
 		if task.TrustMode == fleet.TrustDirectPR && task.PRNumber > 0 && f.Store != nil {

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { clsx } from "clsx";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
+import { Link } from "react-router-dom";
 import { FleetApiError, fleetApi, getApiToken, setApiToken } from "@/lib/fleetApi";
 import { parseBatchGoals } from "@/lib/fleet";
 import {
@@ -17,7 +18,8 @@ import {
   type GitHubKind,
 } from "@/lib/fleetForms";
 import { useFleetStore } from "@/stores/fleetStore";
-import type { FleetGitHubStatus, FleetIssue, FleetMilestone, FleetProject, FleetShape } from "@/types/fleet";
+import type { TFunction } from "i18next";
+import type { FleetDispatchRequest, FleetGitHubStatus, FleetIssue, FleetMilestone, FleetProject, FleetShape } from "@/types/fleet";
 
 type Mode = DispatchMode;
 
@@ -38,6 +40,16 @@ interface IssueList {
  * Dispatches tasks: one described in words, several at once (one per line),
  * or picked from the project's open GitHub issues.
  */
+
+/** Words a dispatch the server refused; one it gave a code for gets its own sentence. */
+export function dispatchRefusal(err: unknown, t: TFunction): string {
+  const message = err instanceof Error ? err.message : String(err);
+  if (!(err instanceof FleetApiError)) return message;
+  if (err.code === "no_verify_commands") return t("fleet.dispatch.error_no_verify_commands");
+  if (err.code === "dependency_open") return t("fleet.dispatch.error_dependency_open", { detail: message });
+  if (err.code === "repeat_no_output") return t("fleet.dispatch.error_repeat_no_output", { detail: message });
+  return message;
+}
 export default function FleetDispatchForm({ projects, defaultProject = "", onClose }: Props) {
   const { t } = useTranslation();
   const putTask = useFleetStore((s) => s.putTask);
@@ -52,7 +64,9 @@ export default function FleetDispatchForm({ projects, defaultProject = "", onClo
   const [loadedIssues, setLoadedIssues] = useState<IssueList | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [results, setResults] = useState<{ ok: number; failed: string[]; issueNumber?: number; warning?: string } | null>(null);
+  const [results, setResults] = useState<{ ok: number; failed: string[]; rerouted: string[]; issueNumber?: number; warning?: string } | null>(null);
+  // Requests refused because the issue's last task delivered nothing; the owner may send them anyway.
+  const [repeatable, setRepeatable] = useState<FleetDispatchRequest[]>([]);
   const [needToken, setNeedToken] = useState(false);
   const [token, setToken] = useState(getApiToken());
 
@@ -167,20 +181,32 @@ export default function FleetDispatchForm({ projects, defaultProject = "", onClo
       setError(t(`fleet.dispatch.error_${built.error}`, { max: MAX_BATCH }));
       return;
     }
+    await send(built.requests);
+  }
+
+  /** Queues the requests one by one and shows what became of each. */
+  async function send(requests: FleetDispatchRequest[]) {
     setBusy(true);
     setError("");
     setResults(null);
+    setRepeatable([]);
     let ok = 0;
     const failed: string[] = [];
+    const refusedRepeats: FleetDispatchRequest[] = [];
+    // Issues asked for as ship tasks that the server queued as scouts.
+    const rerouted: string[] = [];
     let issueNumber: number | undefined;
     let warning: string | undefined;
     // One at a time: a refusal for one task must not hide the others, and
     // the order of the list is the order they are queued in.
-    for (const req of built.requests) {
+    for (const req of requests) {
       try {
         const task = await fleetApi.dispatch(req);
         putTask(task);
         ok++;
+        if ((req.shape ?? "ship") === "ship" && task.shape === "scout") {
+          rerouted.push(task.issue_number ? `#${task.issue_number}` : task.id);
+        }
         if (task.issue_url && task.issue_number) issueNumber = task.issue_number;
         if (task.warning) warning = task.warning;
       } catch (err) {
@@ -191,16 +217,19 @@ export default function FleetDispatchForm({ projects, defaultProject = "", onClo
           return;
         }
         const label = req.issue ? `#${req.issue}` : (req.goal ?? "").slice(0, 60);
-        failed.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
+        failed.push(`${label}: ${dispatchRefusal(err, t)}`);
+        if (err instanceof FleetApiError && err.code === "repeat_no_output") refusedRepeats.push(req);
       }
     }
     setBusy(false);
-    setResults({ ok, failed, issueNumber, warning });
+    setResults({ ok, failed, rerouted, issueNumber, warning });
+    setRepeatable(refusedRepeats);
     if (failed.length === 0) {
       setGoal("");
       setBatch("");
       setPicked([]);
-      if (mode !== "issues") onClose();
+      // Stay open when something was rerouted, so the note is seen.
+      if (mode !== "issues" && rerouted.length === 0) onClose();
     }
   }
 
@@ -414,6 +443,14 @@ export default function FleetDispatchForm({ projects, defaultProject = "", onClo
         </form>
       )}
       {error && !needToken && <p className="text-xs text-error break-words">{error}</p>}
+      {shape === "ship" && !epicMode && currentProject && (currentProject.verify_commands ?? []).length === 0 && (
+        <p className="text-xs text-warning" data-testid="dispatch-no-verify">
+          {t("fleet.dispatch.no_verify_warning")}{" "}
+          <Link to="/fleet/projects" className="underline hover:text-gray-200">
+            {t("fleet.task.open_project_settings")}
+          </Link>
+        </p>
+      )}
       {epicNote && (
         <div className="text-xs space-y-1" data-testid="epic-created">
           <p className="text-success">{t("fleet.dispatch.epic_created", { number: epicNote.number })}</p>
@@ -424,6 +461,11 @@ export default function FleetDispatchForm({ projects, defaultProject = "", onClo
       {results && (
         <div className="text-xs space-y-1">
           {results.ok > 0 && <p className="text-success">{t("fleet.dispatch.done", { count: results.ok })}</p>}
+          {results.rerouted.length > 0 && (
+            <p className="text-warning break-words" data-testid="dispatch-rerouted">
+              {t("fleet.dispatch.rerouted_scout", { issues: results.rerouted.join(", ") })}
+            </p>
+          )}
           {results.issueNumber != null && (
             <p className="text-success">{t("fleet.dispatch.github_issue_created", { number: results.issueNumber })}</p>
           )}
@@ -435,6 +477,17 @@ export default function FleetDispatchForm({ projects, defaultProject = "", onClo
               {line}
             </p>
           ))}
+          {repeatable.length > 0 && (
+            <button
+              type="button"
+              disabled={busy}
+              data-testid="dispatch-repeat-anyway"
+              onClick={() => void send(repeatable.map((req) => ({ ...req, confirm_repeat: true })))}
+              className="rounded-md border border-warning/40 bg-warning/10 px-2 py-1 text-warning hover:bg-warning/20 disabled:opacity-50"
+            >
+              {t("fleet.dispatch.repeat_anyway", { count: repeatable.length })}
+            </button>
+          )}
         </div>
       )}
 

@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { clsx } from "clsx";
 import { useTranslation } from "react-i18next";
-import { CheckCircle2, FolderGit2, Plus, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FolderGit2, Plus, XCircle } from "lucide-react";
 import FleetUnavailable from "@/components/fleet/FleetUnavailable";
 import { FleetApiError, fleetApi, getApiToken, setApiToken } from "@/lib/fleetApi";
 import { formatDuration } from "@/lib/fleet";
 import { projectDraft, projectRequest, type ProjectDraft } from "@/lib/fleetForms";
 import { useFleet } from "@/hooks/useFleet";
 import { useFleetStore } from "@/stores/fleetStore";
+import { useLanguageStore } from "@/stores/languageStore";
 import type { FleetProject, FleetTrustMode, FleetVerification, FleetWorktree } from "@/types/fleet";
 
 const TRUST_MODES: FleetTrustMode[] = ["local-only", "direct-pr", "no-mistakes"];
@@ -42,6 +43,7 @@ function ProjectPanel({ project }: { project: FleetProject }) {
   const { t } = useTranslation();
   const load = useFleetStore((s) => s.load);
   const [draft, setDraft] = useState<ProjectDraft>(() => projectDraft(project));
+  const availableLanguages = useLanguageStore((state) => state.availableLanguages);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [needToken, setNeedToken] = useState(false);
@@ -101,14 +103,19 @@ function ProjectPanel({ project }: { project: FleetProject }) {
   }
 
   const set = <K extends keyof ProjectDraft>(key: K, value: ProjectDraft[K]) => setDraft((d) => ({ ...d, [key]: value }));
+  // Judged by what is saved: typing commands does not make the project checked.
+  const unverified = (project.verify_commands ?? []).length === 0;
 
   return (
-    <section className="rounded-lg border border-gray-800 bg-surface/40 p-4 space-y-4" data-project={project.id}>
+    <section id={projectAnchor(project.id)} className="rounded-lg border border-gray-800 bg-surface/40 p-4 space-y-4" data-project={project.id}>
       <header className="space-y-1">
         <h2 className="flex items-center gap-2 text-base font-semibold text-white">
           <FolderGit2 className="w-4 h-4 text-primary" />
           {project.name || project.id}
           <code className="text-xs font-normal text-gray-600">{project.id}</code>
+          {unverified && (
+            <span className="rounded border border-warning/40 bg-warning/10 px-1.5 text-xs font-normal text-warning">{t("fleet.projects.no_verify_badge")}</span>
+          )}
         </h2>
         <p className="text-xs font-mono text-gray-500 break-all">{project.repo_path}</p>
         <p className="text-xs text-gray-500">
@@ -149,6 +156,17 @@ function ProjectPanel({ project }: { project: FleetProject }) {
           </select>
         </label>
         <label className="space-y-1 text-xs text-gray-400">
+          {t("fleet.projects.issue_language")}
+          <select value={draft.issue_language} onChange={(e) => set("issue_language", e.target.value)} className={input} data-testid="project-issue-language" title={t("fleet.projects.issue_language_help")}>
+            <option value="">{t("fleet.projects.issue_language_default")}</option>
+            {availableLanguages.map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="space-y-1 text-xs text-gray-400">
           {t("fleet.projects.max_concurrent")}
           <input value={draft.max_concurrent} onChange={(e) => set("max_concurrent", e.target.value)} inputMode="numeric" className={input} />
         </label>
@@ -163,6 +181,23 @@ function ProjectPanel({ project }: { project: FleetProject }) {
       </div>
       <p className="text-xs text-gray-500">{t("fleet.projects.default_branch_help")} {t(`fleet.trust_help.${draft.trust_mode}`)}</p>
 
+      <label className="flex items-start gap-2 text-xs text-gray-400">
+        <input type="checkbox" checked={draft.serial} onChange={(e) => set("serial", e.target.checked)} className="mt-0.5" data-testid="project-serial" />
+        <span>
+          <span className="text-gray-200">{t("fleet.projects.serial")}</span>
+          <span className="block text-gray-500">
+            {t("fleet.projects.serial_help")}
+            {draft.serial && draft.trust_mode === "direct-pr" && <> {t("fleet.projects.serial_direct_pr")}</>}
+          </span>
+        </span>
+      </label>
+
+      {unverified && (
+        <p className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning" data-testid="no-verify-warning">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          {t("fleet.projects.no_verify_warning")}
+        </p>
+      )}
       <label className="block space-y-1 text-xs text-gray-400">
         {t("fleet.projects.verify_commands")}
         <textarea value={draft.verify} onChange={(e) => set("verify", e.target.value)} rows={3} placeholder={"go build ./...\ngo test ./..."} className={clsx(input, "font-mono")} />
@@ -231,6 +266,8 @@ function ProjectPanel({ project }: { project: FleetProject }) {
   );
 }
 
+const projectAnchor = (id: string) => `project-${id}`;
+
 /** Register repositories and set how the fleet treats each. */
 export default function FleetProjects() {
   const { t } = useTranslation();
@@ -242,6 +279,7 @@ export default function FleetProjects() {
 
   if (!loaded) return <p className="text-sm text-gray-500">{t("common.loading")}</p>;
   if (unavailable) return <FleetUnavailable reason={unavailable} error={error} />;
+  const unverified = projects.filter((p) => (p.verify_commands ?? []).length === 0);
 
   async function register() {
     setBusy(true);
@@ -277,6 +315,20 @@ export default function FleetProjects() {
         {message && !needToken && <p className="text-xs text-error break-words">{message}</p>}
         {needToken && <TokenForm onSaved={() => { setNeedToken(false); setMessage(""); }} />}
       </div>
+
+      {unverified.length > 0 && (
+        <p className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning" data-testid="no-verify-summary">
+          {t("fleet.projects.no_verify_summary", { count: unverified.length })}{" "}
+          {unverified.map((p, i) => (
+            <span key={p.id}>
+              {i > 0 && "、"}
+              <a href={`#${projectAnchor(p.id)}`} className="underline hover:text-gray-200">
+                {p.name || p.id}
+              </a>
+            </span>
+          ))}
+        </p>
+      )}
 
       {projects.length === 0 && <p className="text-sm text-gray-500">{t("fleet.projects.empty")}</p>}
       {projects.map((project) => (

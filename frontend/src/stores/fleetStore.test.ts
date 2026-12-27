@@ -53,6 +53,36 @@ describe("fleetStore", () => {
     expect(s.digest).toEqual({ pending_wakes: 2 });
   });
 
+  it("is ready once projects and tasks are in, without waiting for the digest", async () => {
+    api.listProjects.mockResolvedValue([{ id: "app" }]);
+    api.listTasks.mockResolvedValue([task("a", "review_ready")]);
+    let deliver: (d: unknown) => void = () => {};
+    api.getDigest.mockReturnValue(new Promise((resolve) => (deliver = resolve)));
+
+    const loading = useFleetStore.getState().load();
+    await flush();
+    expect(useFleetStore.getState().loaded).toBe(true);
+    expect(Object.keys(useFleetStore.getState().tasks)).toEqual(["a"]);
+    expect(useFleetStore.getState().digest).toBeNull();
+
+    deliver({ pending_wakes: 1 });
+    await loading;
+    expect(useFleetStore.getState().digest).toEqual({ pending_wakes: 1 });
+    expect(useFleetStore.getState().loading).toBe(false);
+  });
+
+  it("keeps the page up when only the digest fails", async () => {
+    api.listProjects.mockResolvedValue([{ id: "app" }]);
+    api.listTasks.mockResolvedValue([task("a", "queued")]);
+    api.getDigest.mockRejectedValue(new Error("slow"));
+
+    await useFleetStore.getState().load();
+    const s = useFleetStore.getState();
+    expect(s.loaded).toBe(true);
+    expect(s.unavailable).toBe("");
+    expect(Object.keys(s.tasks)).toEqual(["a"]);
+  });
+
   it("tells a disabled fleet from a failure", async () => {
     api.listProjects.mockRejectedValue(new (FleetApiError as unknown as new (c: string, m: string) => Error)("disabled", "the fleet is not enabled"));
     api.listTasks.mockResolvedValue([]);

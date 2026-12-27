@@ -405,10 +405,7 @@ func (m *fleetCardManager) render(ctx context.Context, chatID int64, task fleet.
 		loc("fleet_status_"+string(task.Status), nil), shape, projectName, task.ID)
 	b.WriteString(fleetGoalLine(task))
 	b.WriteString("\n")
-	b.WriteString(loc("fleet_card_meter", map[string]string{
-		"{elapsed}": fleetElapsed(task, m.clock()),
-		"{cost}":    fmt.Sprintf("%.2f", task.CostUSD),
-	}))
+	b.WriteString(fleetMeterLine(loc, task, m.clock()))
 	if line := m.modelLine(ctx, loc, task); line != "" {
 		b.WriteString("\n")
 		b.WriteString(line)
@@ -534,6 +531,21 @@ func fleetGoalLine(task fleet.Task) string {
 }
 
 // fleetElapsed is how long the task's current run has taken, or took.
+// fleetMeterLine is the elapsed-time-and-cost line of a card or a result. A
+// task that used tokens with no amount recorded ran on a backend that reports
+// usage only, such as a Codex scout on a subscription; "$0.00" would read as
+// free or as missed, so the line gives the tokens instead.
+func fleetMeterLine(loc func(string, map[string]string) string, task fleet.Task, now time.Time) string {
+	if tokens := task.InputTokens + task.OutputTokens; task.CostUSD <= 0 && tokens > 0 {
+		return loc("fleet_card_meter_unpriced", map[string]string{
+			"{elapsed}": fleetElapsed(task, now), "{tokens}": strconv.FormatInt(tokens, 10),
+		})
+	}
+	return loc("fleet_card_meter", map[string]string{
+		"{elapsed}": fleetElapsed(task, now), "{cost}": fmt.Sprintf("%.2f", task.CostUSD),
+	})
+}
+
 func fleetElapsed(task fleet.Task, now time.Time) string {
 	if task.StartedAt == nil {
 		return "0s"

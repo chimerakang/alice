@@ -517,6 +517,7 @@ export default function Reviews() {
       try {
         const now = new Date();
         const res = await api.getTaskDecisions({
+          view: "summary",
           limit: 2000,
           startTime: "2020-01-01T00:00:00Z",
           endTime: now.toISOString(),

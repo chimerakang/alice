@@ -908,8 +908,24 @@ func (s *SQLiteStorage) DeleteDecisionLogsBySessionID(sessionID string) error {
 	if _, err := s.db.Exec(`DELETE FROM decision_logs WHERE session_id = ?`, sessionID); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`DELETE FROM tasks WHERE id LIKE ?`, "decision:"+sessionID+":%")
+	lower, upper := decisionTaskIDRange(sessionID)
+	_, err := s.db.Exec(deleteDecisionTasksSQL, lower, upper)
 	return err
+}
+
+// deleteDecisionTasksSQL removes one session's mirrored tasks by primary-key
+// range. `id LIKE 'decision:<session>:%'` matches the same rows but cannot use
+// the index, so every hook call scanned the whole tasks table while holding the
+// only database connection.
+const deleteDecisionTasksSQL = `DELETE FROM tasks WHERE id >= ? AND id < ?`
+
+// decisionTaskIDRange returns the half-open id range holding every task that
+// unifiedDecisionTaskID derives for sessionID: all ids starting with
+// "decision:<session>:". The upper bound is that prefix with its last byte
+// raised by one.
+func decisionTaskIDRange(sessionID string) (lower, upper string) {
+	prefix := "decision:" + sessionID
+	return prefix + ":", prefix + string(rune(':'+1))
 }
 
 // ==================== Performance Metrics ====================

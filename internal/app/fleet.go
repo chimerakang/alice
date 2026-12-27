@@ -68,10 +68,57 @@ type FleetConfig struct {
 	DailyBudgetUSD float64 `json:"daily_budget_usd"`
 	// TaskBudgetUSD caps one task's lifetime spend. Zero means no limit.
 	TaskBudgetUSD float64 `json:"task_budget_usd"`
+	// DailyUnpricedTokens pauses the whole fleet for the day once this many
+	// tokens were used without a reported cost (a backend that reports
+	// token counts and no amount, such as a Codex scout on a subscription).
+	// The dollar limits cannot see that usage. Zero means no limit.
+	DailyUnpricedTokens int64 `json:"daily_unpriced_tokens"`
+	// TaskUnpricedTokens caps the tokens one task may use without a
+	// reported cost. Usage is known when a run ends, so this stops a retry
+	// or a continuation, not a first run. Zero means no limit.
+	TaskUnpricedTokens int64 `json:"task_unpriced_tokens"`
 	// VerifyStepTimeoutMinutes caps each verify command of a task. Zero uses
 	// defaultFleetVerifyStepTimeout; a busy machine needs more than a quiet
 	// one, since a timed-out check counts as a failed one.
 	VerifyStepTimeoutMinutes int `json:"verify_step_timeout_minutes"`
+	// RequireVerifyCommands refuses a ship task for a project that has no
+	// verify commands, since nothing could accept its result. Off by
+	// default: such a task is dispatched as before, and the audit log marks
+	// it as unverified.
+	RequireVerifyCommands bool `json:"require_verify_commands"`
+	// DirectPRDoneOnMerge keeps a direct-pr task waiting for review until
+	// its pull request is merged, instead of counting it as done once the
+	// pull request is opened. Off by default.
+	DirectPRDoneOnMerge bool `json:"direct_pr_done_on_merge"`
+	// ReconcileIntervalMinutes is how often tasks waiting on the owner are
+	// compared with their pull request and issue on GitHub, so that work
+	// finished outside the fleet leaves the inbox. Zero uses the fleet's
+	// default; a negative value turns it off.
+	ReconcileIntervalMinutes int `json:"reconcile_interval_minutes"`
+	// StaleAfterDays is how many days a task may wait on the owner
+	// (review_ready or needs_decision) before lists mark it as waiting too
+	// long. Zero uses defaultFleetStaleAfterDays; a negative value turns the
+	// mark off.
+	StaleAfterDays int `json:"stale_after_days"`
+	// IssueLanguage is the language of the comments left on GitHub issues,
+	// for a project that sets none of its own (binding issue_language).
+	// Empty uses defaultFleetIssueLanguage.
+	IssueLanguage string `json:"issue_language"`
+	// GHTokenRefreshMinutes is how often alice reads gh's token again to
+	// hand it to gh commands directly, so they do not each read the
+	// keychain (see ghTokenSource). Zero uses
+	// defaultGHTokenRefreshMinutes; a negative value turns this off and
+	// leaves gh to find its token itself.
+	GHTokenRefreshMinutes int `json:"gh_token_refresh_minutes"`
+	// ResearchLabels and ResearchTitleMarkers mark an issue as research: one
+	// that asks for findings, not for a change to deliver. A ship task
+	// dispatched for such an issue becomes a scout task, and a milestone
+	// batch holds the issue back instead of dispatching it. Matching ignores
+	// case; a title matches when it contains a marker. Leaving a list out
+	// uses its default ("research" and "[Research]"); an empty list turns
+	// that half of the rule off.
+	ResearchLabels       []string `json:"research_labels"`
+	ResearchTitleMarkers []string `json:"research_title_markers"`
 	// OwnerUserID is the Telegram user the fleet reports to, and the only
 	// one who may approve, merge or wave a task through. Defaults to the
 	// first of allowed_user_ids.
@@ -162,9 +209,12 @@ type FleetService struct {
 	Runner    *fleet.Runner
 	Scheduler *fleet.Scheduler
 	Watcher   *fleet.Watcher
-	Commander *fleet.Commander
-	Bus       *fleet.Bus
-	IssueSync *FleetIssueSync
+	// Reconciler closes waiting tasks whose pull request or issue was
+	// settled on GitHub. Nil when turned off.
+	Reconciler *fleet.Reconciler
+	Commander  *fleet.Commander
+	Bus        *fleet.Bus
+	IssueSync  *FleetIssueSync
 	// Accept is the per-item acceptance log.
 	Accept *acceptStore
 	// Milestones works through whole GitHub milestones.
@@ -172,6 +222,20 @@ type FleetService struct {
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+
+	// noChangesSeen is what task lists recently learned about each branch.
+	noChangesMu   sync.Mutex
+	noChangesSeen map[string]fleetNoChangesEntry
+	// noChangesReads counts the background reads behind noChangesSeen and
+	// diffReads. It is apart from wg: a request may start one while the
+	// fleet stops.
+	noChangesReads sync.WaitGroup
+
+	// diffReads is the reads of task differences that pages share.
+	diffMu    sync.Mutex
+	diffReads map[string]*fleetDiffRead
+	// endedOutsideSeen keeps endedOutside's answer per finished task.
+	endedOutsideSeen sync.Map
 }
 
 // globalFleet is the running fleet, or nil when the fleet is disabled.
@@ -228,8 +292,8 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 	// Always set, even with no limits configured: a task dispatched with
 	// its own budget is only held to it when the runner has a policy.
 	budget := &fleet.Budget{
-		Daily: fleet.Limit{CostUSD: cfg.DailyBudgetUSD},
-		Task:  fleet.Limit{CostUSD: cfg.TaskBudgetUSD},
+		Daily: fleet.Limit{CostUSD: cfg.DailyBudgetUSD, UnpricedTokens: max(cfg.DailyUnpricedTokens, 0)},
+		Task:  fleet.Limit{CostUSD: cfg.TaskBudgetUSD, UnpricedTokens: max(cfg.TaskUnpricedTokens, 0)},
 	}
 	runner := &fleet.Runner{
 		Store:        store,
@@ -238,7 +302,7 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 		DefaultModel: defaultModel,
 		Budget:       budget,
 	}
-	deliverer := &fleet.Deliverer{Store: store}
+	deliverer := &fleet.Deliverer{Store: store, DirectPRDoneOnMerge: cfg.DirectPRDoneOnMerge}
 	// The tracker still ticks checklist items; what the issue is told, and
 	// when it is closed, is FleetIssueSync's.
 	issues := &fleet.IssueTracker{Store: store, NoComments: true}
@@ -266,7 +330,13 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 		Watcher:   &fleet.Watcher{Store: store, Runner: runner},
 		Commander: &fleet.Commander{Store: store, Scheduler: sched, Deliverer: deliverer, Issues: issues},
 		Bus:       &fleet.Bus{Store: store},
-		IssueSync: &FleetIssueSync{Store: store, Host: ghFleetIssueHost{}},
+		IssueSync: &FleetIssueSync{Store: store, Host: ghFleetIssueHost{}, DefaultLanguage: cfg.IssueLanguage},
+	}
+	if cfg.ReconcileIntervalMinutes >= 0 {
+		svc.Reconciler = &fleet.Reconciler{
+			Store:    store,
+			Interval: time.Duration(cfg.ReconcileIntervalMinutes) * time.Minute,
+		}
 	}
 	matcher, err := cfg.ScoutQuota.errorMatcher()
 	if err != nil {
@@ -321,8 +391,14 @@ func (f *FleetService) Start(ctx context.Context) error {
 		}
 		return nil
 	})
+	if every := f.Config.ghTokenRefreshEvery(); every > 0 {
+		startGHTokens(ctx, every)
+	}
 	f.run("fleet.scheduler", func() error { return f.Scheduler.Run(ctx) })
 	f.run("fleet.watcher", func() error { return f.Watcher.Run(ctx) })
+	if f.Reconciler != nil {
+		f.run("fleet.reconciler", func() error { return f.Reconciler.Run(ctx) })
+	}
 	f.run("fleet.issue_sync", func() error { return f.IssueSync.Run(ctx, f.Bus) })
 	f.run("fleet.milestones", func() error { return f.Milestones.Run(ctx, f.Bus) })
 	return nil

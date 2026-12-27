@@ -463,9 +463,7 @@ func (n *fleetNotices) deliverResult(ctx context.Context, key chatKey, task flee
 			b.WriteString("\n\n" + loc(key, map[string]string{"{branch}": task.Branch}))
 		}
 	}
-	b.WriteString("\n" + loc("fleet_card_meter", map[string]string{
-		"{elapsed}": fleetElapsed(task, time.Now()), "{cost}": fmt.Sprintf("%.2f", task.CostUSD),
-	}))
+	b.WriteString("\n" + fleetMeterLine(loc, task, time.Now()))
 
 	var buttons [][]fleetButton
 	if !landed {
@@ -506,6 +504,10 @@ func fleetResultNextKey(task fleet.Task) string {
 		return "fleet_result_next_local"
 	case task.Status == fleet.StatusReviewReady && task.TrustMode == fleet.TrustNoMistakes:
 		return "fleet_result_next_no_mistakes"
+	case task.Status == fleet.StatusReviewReady && task.TrustMode == fleet.TrustDirectPR && task.PRNumber > 0:
+		// Kept under review with its pull request open: it has acceptance
+		// items to settle, or done means merged (direct_pr_done_on_merge).
+		return "fleet_result_next_direct_pr_review"
 	case task.Status == fleet.StatusDone && task.TrustMode == fleet.TrustDirectPR && task.PRNumber > 0:
 		return "fleet_result_next_direct_pr"
 	}
@@ -524,6 +526,12 @@ func (n *fleetNotices) resultButtonRows(loc func(string, map[string]string) stri
 	case task.Status == fleet.StatusReviewReady && task.TrustMode == fleet.TrustNoMistakes:
 		// One action, and only the owner's: approving merges the pull request.
 		return [][]fleetButton{{{Text: loc("fleet_btn_approve_merge", nil), Data: fleetCallbackData(fleetActApprove, task.ID)}}}
+	case task.Status == fleet.StatusReviewReady && task.TrustMode == fleet.TrustDirectPR && task.PRNumber > 0:
+		// This mode has no approval step: the pull request is merged, here
+		// or on GitHub. The button is dropped while acceptance items are open.
+		return [][]fleetButton{{
+			{Text: loc("fleet_btn_merge", nil), Data: fleetCallbackData(fleetActMerge, task.ID)}, discard,
+		}}
 	case task.Status == fleet.StatusReviewReady:
 		return [][]fleetButton{{
 			{Text: loc("fleet_btn_approve", nil), Data: fleetCallbackData(fleetActApprove, task.ID)}, discard,

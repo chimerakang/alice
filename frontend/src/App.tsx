@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { BrowserRouter, Routes, Route, NavLink } from "react-router-dom";
+import { BrowserRouter, Routes, Route, NavLink, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useWebSocket } from "@/hooks/useWebSocket";
 import { useAppStore } from "@/stores/appStore";
@@ -15,6 +15,7 @@ import Security from "@/pages/Security";
 import Memory from "@/pages/Memory";
 import Runtime from "@/pages/Runtime";
 import HermesTasks from "@/pages/HermesTasks";
+import FleetTokenPrompt from "@/components/fleet/FleetTokenPrompt";
 import Fleet from "@/pages/Fleet";
 import FleetTask from "@/pages/FleetTask";
 import FleetInbox from "@/pages/FleetInbox";
@@ -185,6 +186,7 @@ function AppLayout() {
       {/* Main Content */}
       <main className="flex-1 min-w-0 overflow-y-auto">
         <div className="max-w-7xl mx-auto p-4 md:p-6">
+          <FleetTokenBanner />
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/fleet" element={<Fleet />} />
@@ -207,6 +209,15 @@ function AppLayout() {
       </main>
     </div>
   );
+}
+
+/**
+ * The token prompt for every fleet page, above the page itself: it must not
+ * wait for the page's data, which is exactly when the owner is left waiting.
+ */
+function FleetTokenBanner() {
+  const { pathname } = useLocation();
+  return pathname.startsWith("/fleet") ? <FleetTokenPrompt className="mb-5" /> : null;
 }
 
 export default function App() {

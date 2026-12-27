@@ -21,7 +21,10 @@ interface FleetState {
   /** The highest event ID seen, to resume from after a reconnect. */
   lastEventId: number;
 
-  /** Loads projects, tasks and the digest. */
+  /**
+   * Loads projects, tasks and the digest. A page is ready once projects and
+   * tasks are in; the digest only fills in counts and arrives on its own.
+   */
   load: () => Promise<void>;
   /** Reloads one task after something happened to it. */
   refreshTask: (id: string) => Promise<void>;
@@ -56,24 +59,25 @@ export const useFleetStore = create<FleetState>()((set, get) => ({
   load: async () => {
     if (get().loading) return;
     set({ loading: true });
+    // The digest adds up usage across every project and can be the slowest
+    // of the three. Nothing on a page waits for it, and a digest that fails
+    // leaves the last one in place rather than taking the page down.
+    const digest = get().refreshDigest();
     try {
-      const [projects, tasks, digest] = await Promise.all([
-        fleetApi.listProjects(),
-        fleetApi.listTasks({ limit: 500 }),
-        fleetApi.getDigest(),
-      ]);
+      const [projects, tasks] = await Promise.all([fleetApi.listProjects(), fleetApi.listTasks({ limit: 500 })]);
       const byId: Record<string, FleetTask> = {};
       for (const task of tasks) byId[task.id] = task;
-      set({ projects, tasks: byId, digest, loaded: true, loading: false, unavailable: "", error: "" });
+      set({ projects, tasks: byId, loaded: true, unavailable: "", error: "" });
     } catch (err) {
       const disabled = err instanceof FleetApiError && err.disabled;
       set({
         loaded: true,
-        loading: false,
         unavailable: disabled ? "disabled" : "error",
         error: err instanceof Error ? err.message : String(err),
       });
     }
+    await digest;
+    set({ loading: false });
   },
 
   refreshTask: async (id) => {
