@@ -8,6 +8,7 @@ import { formatDuration } from "@/lib/fleet";
 import { projectDraft, projectRequest, type ProjectDraft } from "@/lib/fleetForms";
 import { useFleet } from "@/hooks/useFleet";
 import { useFleetStore } from "@/stores/fleetStore";
+import { useLanguageStore } from "@/stores/languageStore";
 import type { FleetProject, FleetTrustMode, FleetVerification, FleetWorktree } from "@/types/fleet";
 
 const TRUST_MODES: FleetTrustMode[] = ["local-only", "direct-pr", "no-mistakes"];
@@ -42,6 +43,7 @@ function ProjectPanel({ project }: { project: FleetProject }) {
   const { t } = useTranslation();
   const load = useFleetStore((s) => s.load);
   const [draft, setDraft] = useState<ProjectDraft>(() => projectDraft(project));
+  const availableLanguages = useLanguageStore((state) => state.availableLanguages);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [needToken, setNeedToken] = useState(false);
@@ -149,6 +151,17 @@ function ProjectPanel({ project }: { project: FleetProject }) {
             {TRUST_MODES.map((mode) => (
               <option key={mode} value={mode}>
                 {t(`fleet.trust.${mode}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="space-y-1 text-xs text-gray-400">
+          {t("fleet.projects.issue_language")}
+          <select value={draft.issue_language} onChange={(e) => set("issue_language", e.target.value)} className={input} data-testid="project-issue-language" title={t("fleet.projects.issue_language_help")}>
+            <option value="">{t("fleet.projects.issue_language_default")}</option>
+            {availableLanguages.map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.name}
               </option>
             ))}
           </select>

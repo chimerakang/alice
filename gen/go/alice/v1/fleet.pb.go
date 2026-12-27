@@ -149,7 +149,10 @@ type FleetProject struct {
 	GithubAvailable bool `protobuf:"varint,14,opt,name=github_available,json=githubAvailable,proto3" json:"github_available,omitempty"`
 	// True when the project's ship tasks wait for each other's result: while one
 	// is review_ready or needs_decision, no queued ship task of it starts.
-	Serial        bool `protobuf:"varint,15,opt,name=serial,proto3" json:"serial,omitempty"`
+	Serial bool `protobuf:"varint,15,opt,name=serial,proto3" json:"serial,omitempty"`
+	// Language of the comments left on this project's GitHub issues, e.g.
+	// "zh-TW" or "en". Empty means the fleet's default.
+	IssueLanguage string `protobuf:"bytes,16,opt,name=issue_language,json=issueLanguage,proto3" json:"issue_language,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -287,6 +290,13 @@ func (x *FleetProject) GetSerial() bool {
 		return x.Serial
 	}
 	return false
+}
+
+func (x *FleetProject) GetIssueLanguage() string {
+	if x != nil {
+		return x.IssueLanguage
+	}
+	return ""
 }
 
 type FleetProjectList struct {
@@ -3614,7 +3624,10 @@ type FleetProjectRequest struct {
 	// Empty on update keeps the existing prefix.
 	BranchPrefix string `protobuf:"bytes,8,opt,name=branch_prefix,json=branchPrefix,proto3" json:"branch_prefix,omitempty"`
 	// See FleetProject.serial. Left out, it is false.
-	Serial        bool `protobuf:"varint,9,opt,name=serial,proto3" json:"serial,omitempty"`
+	Serial bool `protobuf:"varint,9,opt,name=serial,proto3" json:"serial,omitempty"`
+	// See FleetProject.issue_language. Empty returns the project to the
+	// fleet's default.
+	IssueLanguage string `protobuf:"bytes,10,opt,name=issue_language,json=issueLanguage,proto3" json:"issue_language,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3710,6 +3723,13 @@ func (x *FleetProjectRequest) GetSerial() bool {
 		return x.Serial
 	}
 	return false
+}
+
+func (x *FleetProjectRequest) GetIssueLanguage() string {
+	if x != nil {
+		return x.IssueLanguage
+	}
+	return ""
 }
 
 // An open GitHub issue of a project, as offered for dispatch.
@@ -4354,7 +4374,7 @@ const file_alice_v1_fleet_proto_rawDesc = "" +
 	"\tthread_id\x18\x02 \x01(\x05R\bthreadId\"^\n" +
 	"\x12FleetProjectBudget\x12\"\n" +
 	"\rtask_cost_usd\x18\x01 \x01(\x01R\vtaskCostUsd\x12$\n" +
-	"\x0edaily_cost_usd\x18\x02 \x01(\x01R\fdailyCostUsd\"\xbf\x04\n" +
+	"\x0edaily_cost_usd\x18\x02 \x01(\x01R\fdailyCostUsd\"\xe6\x04\n" +
 	"\fFleetProject\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1b\n" +
@@ -4374,7 +4394,8 @@ const file_alice_v1_fleet_proto_rawDesc = "" +
 	"\n" +
 	"updated_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12)\n" +
 	"\x10github_available\x18\x0e \x01(\bR\x0fgithubAvailable\x12\x16\n" +
-	"\x06serial\x18\x0f \x01(\bR\x06serial\"F\n" +
+	"\x06serial\x18\x0f \x01(\bR\x06serial\x12%\n" +
+	"\x0eissue_language\x18\x10 \x01(\tR\rissueLanguage\"F\n" +
 	"\x10FleetProjectList\x122\n" +
 	"\bprojects\x18\x01 \x03(\v2\x16.alice.v1.FleetProjectR\bprojects\"\xe8\v\n" +
 	"\tFleetTask\x12\x0e\n" +
@@ -4691,7 +4712,7 @@ const file_alice_v1_fleet_proto_rawDesc = "" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12#\n" +
 	"\rignore_budget\x18\x02 \x01(\bR\fignoreBudget\",\n" +
 	"\x12FleetCancelRequest\x12\x16\n" +
-	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xcf\x02\n" +
+	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xf6\x02\n" +
 	"\x13FleetProjectRequest\x12\x1b\n" +
 	"\trepo_path\x18\x01 \x01(\tR\brepoPath\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
@@ -4702,7 +4723,9 @@ const file_alice_v1_fleet_proto_rawDesc = "" +
 	"\x06budget\x18\x06 \x01(\v2\x1c.alice.v1.FleetProjectBudgetR\x06budget\x12%\n" +
 	"\x0edefault_branch\x18\a \x01(\tR\rdefaultBranch\x12#\n" +
 	"\rbranch_prefix\x18\b \x01(\tR\fbranchPrefix\x12\x16\n" +
-	"\x06serial\x18\t \x01(\bR\x06serial\"\xb4\x01\n" +
+	"\x06serial\x18\t \x01(\bR\x06serial\x12%\n" +
+	"\x0eissue_language\x18\n" +
+	" \x01(\tR\rissueLanguage\"\xb4\x01\n" +
 	"\n" +
 	"FleetIssue\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x05R\x06number\x12\x14\n" +
