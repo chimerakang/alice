@@ -52,6 +52,17 @@ type FleetConfig struct {
 	// WorktreeRoot is where task checkouts are created. Defaults to
 	// "worktrees" beside the database.
 	WorktreeRoot string `json:"worktree_root"`
+	// WorktreeAddTimeoutMinutes bounds creating a task's checkout
+	// (`git worktree add`), which takes time in proportion to the
+	// repository and the disk. Zero or less uses alice-core's default of
+	// ten minutes.
+	WorktreeAddTimeoutMinutes int `json:"worktree_add_timeout_minutes"`
+	// NoBaseFetch stops a new task from reading its target branch from the
+	// remote first; it then starts from the refs the repository has.
+	NoBaseFetch bool `json:"no_base_fetch"`
+	// BaseFetchTimeoutSeconds bounds that read. Zero or less uses
+	// alice-core's default of two minutes.
+	BaseFetchTimeoutSeconds int `json:"base_fetch_timeout_seconds"`
 	// ReportRoot is where scout reports are saved. Defaults to
 	// "fleet-reports" beside the database.
 	ReportRoot string `json:"report_root"`
@@ -296,11 +307,13 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 		Task:  fleet.Limit{CostUSD: cfg.TaskBudgetUSD, UnpricedTokens: max(cfg.TaskUnpricedTokens, 0)},
 	}
 	runner := &fleet.Runner{
-		Store:        store,
-		Worktrees:    worktree.Layout{Root: cfg.WorktreeRoot},
-		ReportRoot:   cfg.ReportRoot,
-		DefaultModel: defaultModel,
-		Budget:       budget,
+		Store:            store,
+		Worktrees:        worktree.Layout{Root: cfg.WorktreeRoot, AddTimeout: time.Duration(max(cfg.WorktreeAddTimeoutMinutes, 0)) * time.Minute},
+		NoBaseFetch:      cfg.NoBaseFetch,
+		BaseFetchTimeout: time.Duration(max(cfg.BaseFetchTimeoutSeconds, 0)) * time.Second,
+		ReportRoot:       cfg.ReportRoot,
+		DefaultModel:     defaultModel,
+		Budget:           budget,
 	}
 	deliverer := &fleet.Deliverer{Store: store, DirectPRDoneOnMerge: cfg.DirectPRDoneOnMerge}
 	// The tracker still ticks checklist items; what the issue is told, and
