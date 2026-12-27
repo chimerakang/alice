@@ -68,6 +68,15 @@ type FleetConfig struct {
 	DailyBudgetUSD float64 `json:"daily_budget_usd"`
 	// TaskBudgetUSD caps one task's lifetime spend. Zero means no limit.
 	TaskBudgetUSD float64 `json:"task_budget_usd"`
+	// DailyUnpricedTokens pauses the whole fleet for the day once this many
+	// tokens were used without a reported cost (a backend that reports
+	// token counts and no amount, such as a Codex scout on a subscription).
+	// The dollar limits cannot see that usage. Zero means no limit.
+	DailyUnpricedTokens int64 `json:"daily_unpriced_tokens"`
+	// TaskUnpricedTokens caps the tokens one task may use without a
+	// reported cost. Usage is known when a run ends, so this stops a retry
+	// or a continuation, not a first run. Zero means no limit.
+	TaskUnpricedTokens int64 `json:"task_unpriced_tokens"`
 	// VerifyStepTimeoutMinutes caps each verify command of a task. Zero uses
 	// defaultFleetVerifyStepTimeout; a busy machine needs more than a quiet
 	// one, since a timed-out check counts as a failed one.
@@ -283,8 +292,8 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 	// Always set, even with no limits configured: a task dispatched with
 	// its own budget is only held to it when the runner has a policy.
 	budget := &fleet.Budget{
-		Daily: fleet.Limit{CostUSD: cfg.DailyBudgetUSD},
-		Task:  fleet.Limit{CostUSD: cfg.TaskBudgetUSD},
+		Daily: fleet.Limit{CostUSD: cfg.DailyBudgetUSD, UnpricedTokens: max(cfg.DailyUnpricedTokens, 0)},
+		Task:  fleet.Limit{CostUSD: cfg.TaskBudgetUSD, UnpricedTokens: max(cfg.TaskUnpricedTokens, 0)},
 	}
 	runner := &fleet.Runner{
 		Store:        store,

@@ -101,6 +101,8 @@
     "default_trust_mode": "local-only",
     "daily_budget_usd": 0,
     "task_budget_usd": 0,
+    "daily_unpriced_tokens": 0,
+    "task_unpriced_tokens": 0,
     "verify_step_timeout_minutes": 20,
     "require_verify_commands": false,
     "direct_pr_done_on_merge": false,
