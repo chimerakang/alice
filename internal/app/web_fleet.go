@@ -305,6 +305,7 @@ func fleetProjectProto(p fleet.Project, topics []topicBinding) *alicev1.FleetPro
 		VerifyCommands:  append([]string{}, p.VerifyCommands...),
 		MaxConcurrent:   int32(p.MaxConcurrent),
 		Serial:          p.Serial,
+		IssueLanguage:   strings.TrimSpace(p.Bindings[FleetProjectBindingIssueLanguage]),
 		BranchPrefix:    p.BranchPrefix,
 		GithubAvailable: p.Remote != "",
 		Budget: &alicev1.FleetProjectBudget{
@@ -748,6 +749,13 @@ func (wi *WebInterface) fleetRegisterProject(ctx context.Context, svc *FleetServ
 		MaxConcurrent:  int(req.MaxConcurrent),
 		Serial:         req.Serial,
 	}
+	language, err := fleetIssueLanguageRequest(req.IssueLanguage)
+	if err != nil {
+		return nil, err
+	}
+	if language != "" {
+		p.Bindings = map[string]string{FleetProjectBindingIssueLanguage: language}
+	}
 	if req.Budget != nil {
 		p.Budget.Task.CostUSD, p.Budget.Daily.CostUSD = req.Budget.TaskCostUsd, req.Budget.DailyCostUsd
 	}
@@ -772,6 +780,10 @@ func (wi *WebInterface) fleetUpdateProject(ctx context.Context, svc *FleetServic
 	}
 	if req.Budget != nil && (req.Budget.TaskCostUsd < 0 || req.Budget.DailyCostUsd < 0) {
 		return nil, fleetBadRequest("a budget cannot be negative")
+	}
+	language, err := fleetIssueLanguageRequest(req.IssueLanguage)
+	if err != nil {
+		return nil, err
 	}
 	// An empty default_branch leaves the target branch alone.
 	branch := strings.TrimSpace(req.DefaultBranch)
@@ -798,6 +810,14 @@ func (wi *WebInterface) fleetUpdateProject(ctx context.Context, svc *FleetServic
 			p.VerifyCommands = fleetCleanCommands(req.VerifyCommands)
 			p.MaxConcurrent = int(req.MaxConcurrent)
 			p.Serial = req.Serial
+			if language == "" {
+				delete(p.Bindings, FleetProjectBindingIssueLanguage)
+			} else {
+				if p.Bindings == nil {
+					p.Bindings = map[string]string{}
+				}
+				p.Bindings[FleetProjectBindingIssueLanguage] = language
+			}
 			if req.Budget != nil {
 				p.Budget.Task.CostUSD, p.Budget.Daily.CostUSD = req.Budget.TaskCostUsd, req.Budget.DailyCostUsd
 			}
@@ -807,6 +827,19 @@ func (wi *WebInterface) fleetUpdateProject(ctx context.Context, svc *FleetServic
 		return nil, err
 	}
 	return fleetProjectProto(out, wi.fleetTopics()), nil
+}
+
+// fleetIssueLanguageRequest checks a requested issue-comment language. Empty
+// is allowed and means the fleet's default.
+func fleetIssueLanguageRequest(raw string) (string, error) {
+	language := strings.TrimSpace(raw)
+	if language == "" {
+		return "", nil
+	}
+	if m := issueBundledMessages(); m == nil || !m.IsLanguageSupported(language) {
+		return "", fleetBadRequest("issue_language is not a supported language: " + language)
+	}
+	return language, nil
 }
 
 // fleetCleanCommands drops blank lines from a list of verify commands.

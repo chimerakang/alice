@@ -47,6 +47,9 @@ message FleetProject {
   // True when the project's ship tasks wait for each other's result: while one
   // is review_ready or needs_decision, no queued ship task of it starts.
   bool serial = 15;
+  // Language of the comments left on this project's GitHub issues, e.g.
+  // "zh-TW" or "en". Empty means the fleet's default.
+  string issue_language = 16;
 }
 
 message FleetProjectList {
@@ -510,6 +513,9 @@ message FleetProjectRequest {
   string branch_prefix = 8;
   // See FleetProject.serial. Left out, it is false.
   bool serial = 9;
+  // See FleetProject.issue_language. Empty returns the project to the
+  // fleet's default.
+  string issue_language = 10;
 }
 
 // An open GitHub issue of a project, as offered for dispatch.

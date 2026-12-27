@@ -91,6 +91,10 @@ type FleetConfig struct {
 	// long. Zero uses defaultFleetStaleAfterDays; a negative value turns the
 	// mark off.
 	StaleAfterDays int `json:"stale_after_days"`
+	// IssueLanguage is the language of the comments left on GitHub issues,
+	// for a project that sets none of its own (binding issue_language).
+	// Empty uses defaultFleetIssueLanguage.
+	IssueLanguage string `json:"issue_language"`
 	// GHTokenRefreshMinutes is how often alice reads gh's token again to
 	// hand it to gh commands directly, so they do not each read the
 	// keychain (see ghTokenSource). Zero uses
@@ -317,7 +321,7 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 		Watcher:   &fleet.Watcher{Store: store, Runner: runner},
 		Commander: &fleet.Commander{Store: store, Scheduler: sched, Deliverer: deliverer, Issues: issues},
 		Bus:       &fleet.Bus{Store: store},
-		IssueSync: &FleetIssueSync{Store: store, Host: ghFleetIssueHost{}},
+		IssueSync: &FleetIssueSync{Store: store, Host: ghFleetIssueHost{}, DefaultLanguage: cfg.IssueLanguage},
 	}
 	if cfg.ReconcileIntervalMinutes >= 0 {
 		svc.Reconciler = &fleet.Reconciler{

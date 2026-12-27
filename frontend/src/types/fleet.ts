@@ -37,6 +37,8 @@ export interface FleetProject {
   max_concurrent: number;
   /** Ship tasks of the project wait while one of them is in review or needs a decision. */
   serial?: boolean;
+  /** Language of the comments left on the project's GitHub issues; empty is the fleet's default. */
+  issue_language?: string;
   branch_prefix: string;
   budget: FleetProjectBudget | null;
   topics: FleetTopic[];
@@ -348,6 +350,8 @@ export interface FleetProjectRequest {
   verify_commands?: string[];
   max_concurrent?: number;
   serial?: boolean;
+  /** Empty returns the project to the fleet's default. */
+  issue_language?: string;
   budget?: FleetProjectBudget;
   /** Empty or absent leaves the target branch unchanged. */
   default_branch?: string;

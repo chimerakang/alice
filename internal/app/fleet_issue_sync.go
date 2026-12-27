@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,13 @@ const (
 	// fleet close an issue once its work is merged. Anything but "true"
 	// leaves closing to people.
 	FleetProjectBindingIssueAutoClose = "issue_auto_close"
+	// FleetProjectBindingIssueLanguage is the project binding that names the
+	// language of the comments left on the project's issues. Unset, or a
+	// language with no bundle, falls back to the fleet's issue_language.
+	FleetProjectBindingIssueLanguage = "issue_language"
+	// defaultFleetIssueLanguage is the language the comments were written
+	// in before they could be translated, kept so they do not change.
+	defaultFleetIssueLanguage = "zh-TW"
 
 	// Event types recorded on the task by the sync.
 	fleetEventIssueSyncResult = "issue_sync.result"
@@ -92,8 +100,60 @@ type FleetIssueSync struct {
 	// Interval is how often unsettled tasks are re-checked. Zero uses the
 	// default.
 	Interval time.Duration
+	// Messages holds the comment texts. Nil uses the bundled locales.
+	Messages *I18nManager
+	// DefaultLanguage is used for a project that names no language of its
+	// own. Empty uses defaultFleetIssueLanguage.
+	DefaultLanguage string
 
 	mu sync.Mutex
+}
+
+// issueLocalizer returns a comment text by key, in one language.
+type issueLocalizer func(key string, vars map[string]string) string
+
+var issueBundledMessages = sync.OnceValue(func() *I18nManager {
+	m, err := newBundledI18nManager(defaultFleetIssueLanguage)
+	if err != nil {
+		return nil
+	}
+	return m
+})
+
+// issueLocalizerFor builds a localizer for lang. Values are substituted in a
+// single pass, so a value that looks like a placeholder is left as it is and
+// the same input always renders the same comment.
+func issueLocalizerFor(m *I18nManager, lang string) issueLocalizer {
+	if m == nil {
+		m = issueBundledMessages()
+	}
+	if m == nil {
+		return func(key string, _ map[string]string) string { return key }
+	}
+	if !m.IsLanguageSupported(lang) {
+		lang = defaultFleetIssueLanguage
+	}
+	return func(key string, vars map[string]string) string {
+		text := m.GetMessage(lang, key, nil)
+		if len(vars) == 0 {
+			return text
+		}
+		names := make([]string, 0, len(vars))
+		for name := range vars {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		pairs := make([]string, 0, 2*len(names))
+		for _, name := range names {
+			pairs = append(pairs, "{"+name+"}", vars[name])
+		}
+		return strings.NewReplacer(pairs...).Replace(text)
+	}
+}
+
+// issueLanguage is the language of a project's issue comments.
+func (s *FleetIssueSync) issueLanguage(project fleet.Project) string {
+	return strings.TrimSpace(issueFirstNonEmpty(project.Bindings[FleetProjectBindingIssueLanguage], s.DefaultLanguage, defaultFleetIssueLanguage))
 }
 
 // IssueSyncOptions adjusts one sync.
@@ -367,6 +427,26 @@ type issueSyncInput struct {
 	Acceptance *acceptGate
 	// Reported are the acceptance items as a scout's report left them.
 	Reported []acceptItem
+
+	// Loc gives the comment's texts in the project's language. Nil uses
+	// the default language.
+	Loc issueLocalizer
+}
+
+// t returns a comment text, with name/value pairs filled in.
+func (in issueSyncInput) t(key string, pairs ...string) string {
+	loc := in.Loc
+	if loc == nil {
+		loc = issueLocalizerFor(nil, defaultFleetIssueLanguage)
+	}
+	var vars map[string]string
+	if len(pairs) > 1 {
+		vars = make(map[string]string, len(pairs)/2)
+		for i := 0; i+1 < len(pairs); i += 2 {
+			vars[pairs[i]] = pairs[i+1]
+		}
+	}
+	return loc(key, vars)
 }
 
 type siblingState struct {
@@ -393,38 +473,38 @@ func decideClose(in issueSyncInput) closeDecision {
 	switch in.Stage {
 	case issueStageMerged, issueStageEvidenceComplete:
 	case issueStageLocalMerged:
-		return closeDecision{Reason: "變更只合併到本機，尚未推送到遠端"}
+		return closeDecision{Reason: in.t("fleet_issue_keep_local_only")}
 	case issueStageUnconfirmed:
-		return closeDecision{Reason: "無法確認變更是否已合併"}
+		return closeDecision{Reason: in.t("fleet_issue_keep_unconfirmed")}
 	case issueStagePRClosed:
-		return closeDecision{Reason: "PR 已關閉但沒有合併"}
+		return closeDecision{Reason: in.t("fleet_issue_keep_pr_closed")}
 	case issueStageReport:
-		return closeDecision{Reason: "研究任務只產出報告，不會自動關閉 issue"}
+		return closeDecision{Reason: in.t("fleet_issue_keep_report")}
 	default:
-		return closeDecision{Reason: "變更尚未合併"}
+		return closeDecision{Reason: in.t("fleet_issue_keep_not_merged")}
 	}
 	if !in.Authorized {
-		return closeDecision{Reason: "尚未授權自動關單（專案未啟用 " + FleetProjectBindingIssueAutoClose + "，操作者也未授權）"}
+		return closeDecision{Reason: in.t("fleet_issue_keep_not_authorized", "binding", FleetProjectBindingIssueAutoClose)}
 	}
 	if in.Acceptance != nil && !in.Acceptance.OK {
 		return closeDecision{Reason: in.Acceptance.Message}
 	}
 	if in.Stage == issueStageEvidenceComplete {
 		if in.Acceptance == nil {
-			return closeDecision{Reason: "沒有逐項驗收紀錄"}
+			return closeDecision{Reason: in.t("fleet_issue_keep_no_item_record")}
 		}
 	} else {
 		if len(in.Checks) == 0 {
-			return closeDecision{Reason: "沒有驗收紀錄，視為未驗收"}
+			return closeDecision{Reason: in.t("fleet_issue_keep_no_checks")}
 		}
 		for _, c := range in.Checks {
 			if !c.Passed {
-				return closeDecision{Reason: "驗收未通過"}
+				return closeDecision{Reason: in.t("fleet_issue_keep_checks_failed")}
 			}
 		}
 	}
 	if in.Issue == nil {
-		return closeDecision{Reason: "無法讀取 issue，無法確認驗收範圍"}
+		return closeDecision{Reason: in.t("fleet_issue_keep_issue_unreadable")}
 	}
 	if in.Acceptance == nil {
 		acceptance, open := 0, []string{}
@@ -438,15 +518,15 @@ func decideClose(in issueSyncInput) closeDecision {
 			}
 		}
 		if acceptance == 0 {
-			return closeDecision{Reason: "issue 沒有可核對的驗收項目"}
+			return closeDecision{Reason: in.t("fleet_issue_keep_no_criteria")}
 		}
 		if len(open) > 0 {
-			return closeDecision{Reason: fmt.Sprintf("仍有 %d 項驗收條件未完成（部分交付）", len(open))}
+			return closeDecision{Reason: in.t("fleet_issue_keep_items_open", "count", strconv.Itoa(len(open)))}
 		}
 	}
 	for _, sib := range in.Siblings {
 		if !sib.Landed {
-			return closeDecision{Reason: fmt.Sprintf("關聯任務 `%s` 尚未完成（%s）", sib.Task.ID, sib.Task.Status)}
+			return closeDecision{Reason: in.t("fleet_issue_keep_sibling", "task", sib.Task.ID, "status", string(sib.Task.Status))}
 		}
 	}
 	return closeDecision{Close: true}
@@ -461,114 +541,108 @@ func renderIssueComment(in issueSyncInput, d closeDecision) string {
 
 	switch in.Stage {
 	case issueStageWorking:
-		fmt.Fprintf(&sb, "🤖 **Alice 處理中**（任務 `%s`）\n\n- 階段: %s\n", task.ID, workingPhase(task.Status))
-		writeIssueFacts(&sb, task)
+		fmt.Fprintf(&sb, "%s\n\n- %s\n", in.t("fleet_issue_heading", "title", in.t("fleet_issue_title_working"), "task", task.ID), in.t("fleet_issue_line_phase", "phase", in.t(workingPhaseKey(task.Status))))
+		writeIssueFacts(&sb, in)
 	case issueStageReview:
-		fmt.Fprintf(&sb, "🔎 **Alice 待審查**（任務 `%s`）\n\n- 階段: 等待你審核，尚未合併\n", task.ID)
-		writeIssueFacts(&sb, task)
+		fmt.Fprintf(&sb, "%s\n\n- %s\n", in.t("fleet_issue_heading", "title", in.t("fleet_issue_title_review"), "task", task.ID), in.t("fleet_issue_line_review"))
+		writeIssueFacts(&sb, in)
 		writeIssueAcceptance(&sb, in, true)
 	case issueStagePRReady:
-		fmt.Fprintf(&sb, "🔀 **PR 就緒**（任務 `%s`）\n\n- 階段: PR 已開，等待合併；合併前這個 issue 保持開啟\n", task.ID)
-		if task.PRURL != "" {
-			fmt.Fprintf(&sb, "- PR: %s\n", task.PRURL)
-		}
-		writeIssueFacts(&sb, task)
+		fmt.Fprintf(&sb, "%s\n\n- %s\n", in.t("fleet_issue_heading", "title", in.t("fleet_issue_title_pr_ready"), "task", task.ID), in.t("fleet_issue_line_pr_ready"))
+		writeIssuePR(&sb, in)
+		writeIssueFacts(&sb, in)
 		// A PR that is only ready makes no claim about the checklist.
 		writeIssueAcceptance(&sb, in, task.TrustMode != fleet.TrustDirectPR)
 	case issueStageEvidenceComplete:
-		fmt.Fprintf(&sb, "✅ **證據已驗收**（任務 `%s`）\n\n- 結果: 已完成逐項人工驗收，沒有需合併的檔案變更\n", task.ID)
-		writeIssueFacts(&sb, task)
+		fmt.Fprintf(&sb, "%s\n\n- %s\n", in.t("fleet_issue_heading", "title", in.t("fleet_issue_title_evidence"), "task", task.ID), in.t("fleet_issue_line_evidence"))
+		writeIssueFacts(&sb, in)
 		writeIssueSummary(&sb, in)
 	case issueStageMerged:
-		fmt.Fprintf(&sb, "✅ **已合併**（任務 `%s`）\n\n", task.ID)
-		sb.WriteString("- 結果: 變更已合併到遠端\n")
+		fmt.Fprintf(&sb, "%s\n\n- %s\n", in.t("fleet_issue_heading", "title", in.t("fleet_issue_title_merged"), "task", task.ID), in.t("fleet_issue_line_merged"))
+		target := issueTargetBranch(task, in.Project)
 		if in.PR != nil && in.PR.BaseBranch != "" {
-			fmt.Fprintf(&sb, "- 目標分支: `%s`\n", in.PR.BaseBranch)
-		} else {
-			fmt.Fprintf(&sb, "- 目標分支: `%s`\n", issueTargetBranch(task, in.Project))
+			target = in.PR.BaseBranch
 		}
-		if task.PRURL != "" {
-			fmt.Fprintf(&sb, "- PR: %s\n", task.PRURL)
-		}
+		fmt.Fprintf(&sb, "- %s\n", in.t("fleet_issue_line_target", "branch", target))
+		writeIssuePR(&sb, in)
 		if in.PR != nil && in.PR.MergeCommit != "" {
-			fmt.Fprintf(&sb, "- Commit: `%s`\n", shortSHA(in.PR.MergeCommit))
+			fmt.Fprintf(&sb, "- %s\n", in.t("fleet_issue_line_commit", "sha", shortSHA(in.PR.MergeCommit)))
 		}
-		writeIssueFacts(&sb, task)
+		writeIssueFacts(&sb, in)
 		writeIssueSummary(&sb, in)
 		writeIssueAcceptance(&sb, in, true)
 	case issueStageLocalMerged:
-		fmt.Fprintf(&sb, "📦 **僅合併至本機**（任務 `%s`）\n\n", task.ID)
-		fmt.Fprintf(&sb, "- 結果: 變更只合併到本機的 `%s`，**沒有推送到遠端**，遠端看不到這些變更\n", issueTargetBranch(task, in.Project))
+		fmt.Fprintf(&sb, "%s\n\n- %s\n", in.t("fleet_issue_heading", "title", in.t("fleet_issue_title_local"), "task", task.ID), in.t("fleet_issue_line_local", "branch", issueTargetBranch(task, in.Project)))
 		if in.LocalSHA != "" {
-			fmt.Fprintf(&sb, "- Commit: `%s` %s\n", shortSHA(in.LocalSHA), in.LocalSubject)
+			fmt.Fprintf(&sb, "- %s\n", in.t("fleet_issue_line_commit_subject", "sha", shortSHA(in.LocalSHA), "subject", in.LocalSubject))
 		}
-		writeIssueFacts(&sb, task)
+		writeIssueFacts(&sb, in)
 		writeIssueSummary(&sb, in)
 		writeIssueAcceptance(&sb, in, true)
 	case issueStageUnconfirmed:
-		fmt.Fprintf(&sb, "❓ **無法確認是否已合併**（任務 `%s`）\n\n", task.ID)
+		fmt.Fprintf(&sb, "%s\n\n", in.t("fleet_issue_heading", "title", in.t("fleet_issue_title_unconfirmed"), "task", task.ID))
 		if in.PRError != "" {
-			fmt.Fprintf(&sb, "- 原因: %s\n", in.PRError)
+			fmt.Fprintf(&sb, "- %s\n", in.t("fleet_issue_line_reason", "reason", in.PRError))
 		}
-		if task.PRURL != "" {
-			fmt.Fprintf(&sb, "- PR: %s\n", task.PRURL)
-		}
-		writeIssueFacts(&sb, task)
+		writeIssuePR(&sb, in)
+		writeIssueFacts(&sb, in)
 		writeIssueAcceptance(&sb, in, true)
 	case issueStageReport:
-		fmt.Fprintf(&sb, "📝 **研究報告已完成**（任務 `%s`）\n\n", task.ID)
-		sb.WriteString("- 結果: 這是研究任務，只產出報告，沒有程式碼變更，也不會有 PR\n")
-		sb.WriteString("- 報告: 保存在 Alice，可在 Dashboard 的任務頁閱讀\n")
+		fmt.Fprintf(&sb, "%s\n\n- %s\n- %s\n", in.t("fleet_issue_heading", "title", in.t("fleet_issue_title_report"), "task", task.ID), in.t("fleet_issue_line_report"), in.t("fleet_issue_line_report_where"))
 		writeIssueReported(&sb, in)
 	case issueStagePRClosed:
-		fmt.Fprintf(&sb, "🚫 **PR 已關閉，未合併**（任務 `%s`）\n\n", task.ID)
-		if task.PRURL != "" {
-			fmt.Fprintf(&sb, "- PR: %s\n", task.PRURL)
-		}
-		writeIssueFacts(&sb, task)
+		fmt.Fprintf(&sb, "%s\n\n", in.t("fleet_issue_heading", "title", in.t("fleet_issue_title_pr_closed"), "task", task.ID))
+		writeIssuePR(&sb, in)
+		writeIssueFacts(&sb, in)
 	case issueStageProblem:
-		title := "⚠️ **Alice 需要你決定**"
+		title := "fleet_issue_title_needs_decision"
 		if task.Status == fleet.StatusFailed {
-			title = "❌ **Alice 執行失敗**"
+			title = "fleet_issue_title_failed"
 		}
-		fmt.Fprintf(&sb, "%s（任務 `%s`）\n\n- 原因: %s\n", title, task.ID, issueFirstNonEmpty(task.StatusReason, "未說明"))
-		writeIssueFacts(&sb, task)
+		fmt.Fprintf(&sb, "%s\n\n- %s\n", in.t("fleet_issue_heading", "title", in.t(title), "task", task.ID),
+			in.t("fleet_issue_line_reason", "reason", issueFirstNonEmpty(task.StatusReason, in.t("fleet_issue_reason_unspecified"))))
+		writeIssueFacts(&sb, in)
 	case issueStageCancelled:
 		// The status reason names the operator's account, so it stays out
 		// of a comment others can read.
-		fmt.Fprintf(&sb, "🛑 **任務已取消**（任務 `%s`）\n\n- 結果: 任務已停止，不會繼續執行\n", task.ID)
-		if task.PRURL != "" {
-			fmt.Fprintf(&sb, "- PR: %s\n", task.PRURL)
-		}
-		writeIssueFacts(&sb, task)
+		fmt.Fprintf(&sb, "%s\n\n- %s\n", in.t("fleet_issue_heading", "title", in.t("fleet_issue_title_cancelled"), "task", task.ID), in.t("fleet_issue_line_cancelled"))
+		writeIssuePR(&sb, in)
+		writeIssueFacts(&sb, in)
 	}
 
-	sb.WriteString("\n**Issue 狀態**\n")
+	fmt.Fprintf(&sb, "\n**%s**\n", in.t("fleet_issue_status_heading"))
 	switch {
 	case d.AlreadyClosed || d.Close:
 		// Same words either way, so the comment is stable once closed.
-		sb.WriteString("- 已關閉\n")
+		fmt.Fprintf(&sb, "- %s\n", in.t("fleet_issue_status_closed"))
 	case d.Reason != "":
-		fmt.Fprintf(&sb, "- 維持開啟：%s\n", d.Reason)
+		fmt.Fprintf(&sb, "- %s\n", in.t("fleet_issue_status_open_reason", "reason", d.Reason))
 	default:
-		sb.WriteString("- 維持開啟\n")
+		fmt.Fprintf(&sb, "- %s\n", in.t("fleet_issue_status_open"))
 	}
 	return strings.TrimRight(sb.String(), "\n")
 }
 
-func workingPhase(s fleet.Status) string {
+func workingPhaseKey(s fleet.Status) string {
 	if s == fleet.StatusVerifying {
-		return "驗收中"
+		return "fleet_issue_phase_verifying"
 	}
-	return "執行中"
+	return "fleet_issue_phase_running"
 }
 
-func writeIssueFacts(sb *strings.Builder, task fleet.Task) {
+func writeIssuePR(sb *strings.Builder, in issueSyncInput) {
+	if in.Task.PRURL != "" {
+		fmt.Fprintf(sb, "- %s\n", in.t("fleet_issue_line_pr", "url", in.Task.PRURL))
+	}
+}
+
+func writeIssueFacts(sb *strings.Builder, in issueSyncInput) {
+	task := in.Task
 	if task.Branch != "" {
-		fmt.Fprintf(sb, "- 分支: `%s`\n", task.Branch)
+		fmt.Fprintf(sb, "- %s\n", in.t("fleet_issue_line_branch", "branch", task.Branch))
 	}
 	if task.TrustMode != "" {
-		fmt.Fprintf(sb, "- 信任模式: %s\n", task.TrustMode)
+		fmt.Fprintf(sb, "- %s\n", in.t("fleet_issue_line_trust", "mode", string(task.TrustMode)))
 	}
 }
 
@@ -578,7 +652,7 @@ func writeIssueSummary(sb *strings.Builder, in issueSyncInput) {
 		subject = in.PR.Title
 	}
 	if subject != "" {
-		fmt.Fprintf(sb, "\n**變更摘要**\n- %s\n", subject)
+		fmt.Fprintf(sb, "\n**%s**\n- %s\n", in.t("fleet_issue_summary_heading"), subject)
 	}
 	if in.PR != nil && len(in.PR.Files) > 0 {
 		files := append([]string(nil), in.PR.Files...)
@@ -591,22 +665,22 @@ func writeIssueSummary(sb *strings.Builder, in issueSyncInput) {
 			fmt.Fprintf(sb, "- `%s`\n", f)
 		}
 		if extra := len(files) - len(shown); extra > 0 {
-			fmt.Fprintf(sb, "- …另有 %d 個檔案\n", extra)
+			fmt.Fprintf(sb, "- %s\n", in.t("fleet_issue_more_files", "count", strconv.Itoa(extra)))
 		}
 	}
 }
 
 func writeIssueAcceptance(sb *strings.Builder, in issueSyncInput, withItems bool) {
+	fmt.Fprintf(sb, "\n**%s**\n", in.t("fleet_issue_checks_heading"))
 	if len(in.Checks) == 0 {
-		sb.WriteString("\n**驗收**\n- 沒有驗收紀錄（專案未設定驗收指令，或尚未執行）\n")
+		fmt.Fprintf(sb, "- %s\n", in.t("fleet_issue_checks_none"))
 	} else {
-		sb.WriteString("\n**驗收**\n")
 		for _, c := range in.Checks {
 			mark := "✅"
 			if !c.Passed {
 				mark = "❌"
 			}
-			fmt.Fprintf(sb, "- %s `%s`（exit %d）\n", mark, c.Command, c.ExitCode)
+			fmt.Fprintf(sb, "- %s\n", in.t("fleet_issue_check_line", "mark", mark, "command", c.Command, "code", strconv.Itoa(c.ExitCode)))
 		}
 	}
 	if !withItems || len(in.Items) == 0 {
@@ -624,8 +698,8 @@ func writeIssueAcceptance(sb *strings.Builder, in issueSyncInput, withItems bool
 			open = append(open, item.Text)
 		}
 	}
-	issueWriteList(sb, "已勾選的項目", done)
-	issueWriteList(sb, "仍未完成的項目", open)
+	issueWriteList(sb, in.t("fleet_issue_items_done"), done)
+	issueWriteList(sb, in.t("fleet_issue_items_open"), open)
 }
 
 // writeIssueReported lists what a scout's report said about each acceptance
@@ -644,28 +718,27 @@ func writeIssueReported(sb *strings.Builder, in issueSyncInput) {
 		for _, item := range in.Items {
 			items = append(items, item.Text)
 		}
-		issueWriteList(sb, "仍未完成的項目", items)
+		issueWriteList(sb, in.t("fleet_issue_items_open"), items)
 		return
 	}
-	sb.WriteString("\n**逐項回報**\n")
+	fmt.Fprintf(sb, "\n**%s**\n", in.t("fleet_issue_reported_heading"))
 	for _, item := range in.Reported {
 		switch item.Report {
 		case acceptReportEvidence:
-			fmt.Fprintf(sb, "- 📎 %s：已提出證據，待你確認\n", item.Text)
+			fmt.Fprintf(sb, "- %s\n", in.t("fleet_issue_reported_evidence", "item", item.Text))
 		case acceptReportExternal:
-			fmt.Fprintf(sb, "- ⏳ %s：等待外部", item.Text)
+			line := in.t("fleet_issue_reported_external", "item", item.Text)
 			if b := item.Blocker; b != nil && strings.TrimSpace(b.Missing) != "" {
-				fmt.Fprintf(sb, "（%s", strings.TrimSpace(b.Missing))
+				line = in.t("fleet_issue_reported_external_missing", "item", item.Text, "missing", strings.TrimSpace(b.Missing))
 				if owner := strings.TrimSpace(b.Owner); owner != "" {
-					fmt.Fprintf(sb, "；負責: %s", owner)
+					line = in.t("fleet_issue_reported_external_owner", "item", item.Text, "missing", strings.TrimSpace(b.Missing), "owner", owner)
 				}
-				sb.WriteString("）")
 			}
-			sb.WriteString("\n")
+			fmt.Fprintf(sb, "- %s\n", line)
 		case acceptReportNeeds:
-			fmt.Fprintf(sb, "- 🔎 %s：尚缺證據\n", item.Text)
+			fmt.Fprintf(sb, "- %s\n", in.t("fleet_issue_reported_needs", "item", item.Text))
 		default:
-			fmt.Fprintf(sb, "- ▫️ %s：報告未提及\n", item.Text)
+			fmt.Fprintf(sb, "- %s\n", in.t("fleet_issue_reported_none", "item", item.Text))
 		}
 	}
 }
@@ -699,7 +772,7 @@ func issueFirstNonEmpty(vals ...string) string {
 // ── gathering and acting ─────────────────────────────────────────────────────
 
 func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project fleet.Project, opts IssueSyncOptions) (*IssueSyncResult, error) {
-	in := issueSyncInput{Task: task, Project: project}
+	in := issueSyncInput{Task: task, Project: project, Loc: issueLocalizerFor(s.Messages, s.issueLanguage(project))}
 	in.Authorized = opts.AuthorizeClose || strings.EqualFold(strings.TrimSpace(project.Bindings[FleetProjectBindingIssueAutoClose]), "true")
 	in.Checks = s.currentRunChecks(ctx, task.ID)
 	in.Items, in.Ticked = s.linkedItems(ctx, task.ID)
@@ -745,11 +818,11 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 		if s.Acceptance != nil {
 			state, err := s.Acceptance(ctx, task.ID)
 			if err != nil {
-				in.Acceptance = &acceptGate{Message: "無法讀取逐項驗收紀錄"}
+				in.Acceptance = &acceptGate{Message: in.t("fleet_issue_gate_unreadable")}
 			} else if state.Structured {
 				gate := evaluateAcceptGate(state, true)
 				if gate.OK && in.Issue != nil && !issueCriteriaCovered(state, in.Issue) {
-					gate = acceptGate{Message: "GitHub issue 的驗收條件已更新，請重新確認"}
+					gate = acceptGate{Message: in.t("fleet_issue_gate_criteria_changed")}
 				}
 				in.Acceptance = &gate
 			}
@@ -793,7 +866,7 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 	var closeErr error
 	if d.Close {
 		if closeErr = s.Host.CloseIssue(ctx, project.RepoPath, task.Source.IssueNumber); closeErr != nil {
-			d = closeDecision{Reason: "關閉 issue 失敗，稍後會自動重試"}
+			d = closeDecision{Reason: in.t("fleet_issue_keep_close_failed")}
 		}
 	}
 	body := renderIssueComment(in, d)
@@ -870,7 +943,7 @@ func (s *FleetIssueSync) resolveDone(ctx context.Context, in *issueSyncInput) {
 			return
 		}
 		in.Stage = issueStageUnconfirmed
-		in.PRError = "任務沒有 PR，也沒有本機合併紀錄"
+		in.PRError = in.t("fleet_issue_pr_none")
 		return
 	}
 	s.resolvePR(ctx, in)
@@ -901,7 +974,7 @@ func (s *FleetIssueSync) resolvePR(ctx context.Context, in *issueSyncInput) {
 	pr, err := s.Host.PullRequest(ctx, project.RepoPath, task.PRNumber)
 	if err != nil {
 		in.Stage = issueStageUnconfirmed
-		in.PRError = "查詢 PR 失敗：" + err.Error()
+		in.PRError = in.t("fleet_issue_pr_lookup_failed", "error", err.Error())
 		return
 	}
 	in.PR = &pr
@@ -911,10 +984,10 @@ func (s *FleetIssueSync) resolvePR(ctx context.Context, in *issueSyncInput) {
 		switch {
 		case target == "" || pr.BaseBranch == "":
 			in.Stage = issueStageUnconfirmed
-			in.PRError = "PR 或任務缺少目標分支資料"
+			in.PRError = in.t("fleet_issue_pr_no_target")
 		case pr.BaseBranch != target:
 			in.Stage = issueStageUnconfirmed
-			in.PRError = fmt.Sprintf("PR 已合併到 %s，任務目標分支為 %s", pr.BaseBranch, target)
+			in.PRError = in.t("fleet_issue_pr_wrong_target", "merged", pr.BaseBranch, "target", target)
 		default:
 			in.Stage = issueStageMerged
 		}
@@ -924,7 +997,7 @@ func (s *FleetIssueSync) resolvePR(ctx context.Context, in *issueSyncInput) {
 		in.Stage = issueStagePRClosed
 	default:
 		in.Stage = issueStageUnconfirmed
-		in.PRError = "PR 狀態未知：" + pr.State
+		in.PRError = in.t("fleet_issue_pr_state_unknown", "state", pr.State)
 	}
 }
 

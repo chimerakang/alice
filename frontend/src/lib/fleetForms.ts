@@ -68,6 +68,8 @@ export interface ProjectDraft {
   verify: string;
   max_concurrent: string;
   serial: boolean;
+  /** Empty is the fleet's default. */
+  issue_language: string;
   task_budget: string;
   daily_budget: string;
 }
@@ -81,6 +83,7 @@ export function projectDraft(p: FleetProject): ProjectDraft {
     verify: (p.verify_commands ?? []).join("\n"),
     max_concurrent: String(p.max_concurrent || 1),
     serial: Boolean(p.serial),
+    issue_language: p.issue_language ?? "",
     task_budget: p.budget?.task_cost_usd ? String(p.budget.task_cost_usd) : "",
     daily_budget: p.budget?.daily_cost_usd ? String(p.budget.daily_cost_usd) : "",
   };
@@ -103,6 +106,7 @@ export function projectRequest(d: ProjectDraft): { req: FleetProjectRequest | nu
       verify_commands: d.verify.split("\n").map((l) => l.trim()).filter(Boolean),
       max_concurrent: concurrent,
       serial: d.serial,
+      issue_language: d.issue_language,
       budget: { task_cost_usd: task, daily_cost_usd: daily },
     },
     error: "",

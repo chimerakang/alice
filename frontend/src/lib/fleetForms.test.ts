@@ -54,6 +54,14 @@ describe("project form", () => {
     expect(built.req?.default_branch).toBe("develop");
   });
 
+  it("keeps the issue comment language, and sends empty for the fleet default", () => {
+    expect(projectDraft(project).issue_language).toBe("");
+    expect(projectRequest(projectDraft(project)).req?.issue_language).toBe("");
+    const english = projectDraft({ ...project, issue_language: "en" } as FleetProject);
+    expect(english.issue_language).toBe("en");
+    expect(projectRequest(english).req?.issue_language).toBe("en");
+  });
+
   it("is not serial unless the project says so, and sends what the form holds", () => {
     expect(projectDraft(project).serial).toBe(false);
     expect(projectRequest(projectDraft(project)).req?.serial).toBe(false);
