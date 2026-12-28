@@ -66,6 +66,8 @@ export interface ProjectDraft {
   branch_prefix: string;
   trust_mode: FleetTrustMode;
   verify: string;
+  /** Path patterns left out of the delivery commit, one per line. */
+  exclude: string;
   max_concurrent: string;
   serial: boolean;
   /** Empty is the fleet's default. */
@@ -81,6 +83,7 @@ export function projectDraft(p: FleetProject): ProjectDraft {
     branch_prefix: p.branch_prefix ?? "",
     trust_mode: p.trust_mode,
     verify: (p.verify_commands ?? []).join("\n"),
+    exclude: (p.deliver_exclude ?? []).join("\n"),
     max_concurrent: String(p.max_concurrent || 1),
     serial: Boolean(p.serial),
     issue_language: p.issue_language ?? "",
@@ -104,6 +107,7 @@ export function projectRequest(d: ProjectDraft): { req: FleetProjectRequest | nu
       branch_prefix: d.branch_prefix.trim(),
       trust_mode: d.trust_mode,
       verify_commands: d.verify.split("\n").map((l) => l.trim()).filter(Boolean),
+      deliver_exclude: d.exclude.split("\n").map((l) => l.trim()).filter(Boolean),
       max_concurrent: concurrent,
       serial: d.serial,
       issue_language: d.issue_language,

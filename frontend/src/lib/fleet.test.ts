@@ -118,6 +118,8 @@ describe("events", () => {
       "running → verifying · agent finished",
     );
     expect(describeEvent(event(2, "status", { to: "queued", reason: "created" }))).toBe("queued · created");
+    expect(describeEvent(event(3, "delivery.excluded", { files: ["CLAUDE.md", "gen/a.pb.go"], count: 2 }))).toBe("CLAUDE.md, gen/a.pb.go");
+    expect(describeEvent(event(4, "delivery.excluded", { count: 0 }))).toBe("");
     expect(describeEvent(event(3, "liveness", { from: "unknown", to: "busy" }))).toBe("unknown → busy");
     expect(describeEvent(event(4, "agent.text", { text: "First line\nsecond" }))).toBe("First line");
     expect(describeEvent(event(5, "agent.tool_use", { tool: "Bash", input: { command: "go test ./...\necho" } }))).toBe(

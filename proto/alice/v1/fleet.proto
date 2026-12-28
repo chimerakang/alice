@@ -50,6 +50,11 @@ message FleetProject {
   // Language of the comments left on this project's GitHub issues, e.g.
   // "zh-TW" or "en". Empty means the fleet's default.
   string issue_language = 16;
+  // Path patterns left out of the commit a delivery makes for the agent: a
+  // matching file the agent left changed is put back and named in a
+  // "delivery.excluded" task event. The fleet's own defaults
+  // (fleet.deliver_exclude) apply as well and are not listed here.
+  repeated string deliver_exclude = 17;
 }
 
 message FleetProjectList {
@@ -195,6 +200,10 @@ message FleetDiff {
   string patch = 3;
   repeated string untracked = 4;
   bool truncated = 5;
+  // Changed files that none of the agent's file-editing tool calls named.
+  // A hint for the reviewer only: a file changed through a command is listed
+  // too. Empty when the agent's tool calls named no file at all.
+  repeated string unattributed = 6;
 }
 
 message FleetDeliveryItem {
@@ -516,6 +525,8 @@ message FleetProjectRequest {
   // See FleetProject.issue_language. Empty returns the project to the
   // fleet's default.
   string issue_language = 10;
+  // See FleetProject.deliver_exclude. The whole list is replaced.
+  repeated string deliver_exclude = 11;
 }
 
 // An open GitHub issue of a project, as offered for dispatch.

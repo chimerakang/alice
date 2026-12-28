@@ -202,6 +202,11 @@ function ProjectPanel({ project }: { project: FleetProject }) {
         {t("fleet.projects.verify_commands")}
         <textarea value={draft.verify} onChange={(e) => set("verify", e.target.value)} rows={3} placeholder={"go build ./...\ngo test ./..."} className={clsx(input, "font-mono")} />
       </label>
+      <label className="block space-y-1 text-xs text-gray-400">
+        {t("fleet.projects.deliver_exclude")}
+        <textarea value={draft.exclude} onChange={(e) => set("exclude", e.target.value)} rows={2} placeholder={"CLAUDE.md\ngen/go/**/*.pb.go"} className={clsx(input, "font-mono")} data-testid="deliver-exclude" />
+        <span className="block text-gray-500">{t("fleet.projects.deliver_exclude_hint")}</span>
+      </label>
 
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={() => void save()} disabled={saving || !dirty} className={button}>

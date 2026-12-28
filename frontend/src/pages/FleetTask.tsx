@@ -17,6 +17,7 @@ import LivenessDot from "@/components/fleet/LivenessDot";
 import { fleetApi } from "@/lib/fleetApi";
 import {
   describeEvent,
+  excludedFiles,
   firstLine,
   costUnpriced,
   formatCost,
@@ -172,6 +173,11 @@ export default function FleetTaskPage() {
   const tools = useMemo(() => toolExecutionsFromEvents(events), [events]);
   const files = useMemo(() => parsePatch(diff?.patch ?? ""), [diff]);
   const lifecycle = useMemo(() => events.filter((e) => !QUIET.has(e.type)), [events]);
+  // The latest delivery says which changes it left out.
+  const excluded = useMemo(() => {
+    const last = events.filter((e) => e.type === "delivery.excluded").pop();
+    return last ? excludedFiles(last) : [];
+  }, [events]);
   const latestAttempt = checks.reduce((max, c) => Math.max(max, c.attempt), 0);
   // A ship task is checked only with its project's commands: with none set,
   // "not run yet" would promise a result that is never coming.
@@ -343,6 +349,26 @@ export default function FleetTaskPage() {
               <p className="text-sm text-gray-500">{t("fleet.task.no_diff")}</p>
             ) : (
               <DiffViewer files={files} />
+            )}
+            {excluded.length > 0 && (
+              <div className="text-xs text-gray-400" data-testid="diff-excluded">
+                <p className="mb-1 text-gray-500">{t("fleet.task.excluded")}</p>
+                <ul className="font-mono space-y-0.5">
+                  {excluded.map((path) => (
+                    <li key={path}>{path}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {(diff?.unattributed?.length ?? 0) > 0 && (
+              <div className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning" data-testid="diff-unattributed">
+                <p className="mb-1">{t("fleet.task.unattributed")}</p>
+                <ul className="font-mono space-y-0.5">
+                  {diff?.unattributed?.map((path) => (
+                    <li key={path}>{path}</li>
+                  ))}
+                </ul>
+              </div>
             )}
             {(diff?.untracked?.length ?? 0) > 0 && (
               <div className="text-xs text-gray-400">
