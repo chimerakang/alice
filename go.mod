@@ -4,7 +4,7 @@ go 1.24.0
 
 require (
 	github.com/anthropics/anthropic-sdk-go v1.38.0
-	github.com/chimerakang/alice-core v0.4.5
+	github.com/chimerakang/alice-core v0.4.6-0.20261228101938-bbf566aa8d4c
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/gorilla/websocket v1.5.3
 	github.com/robfig/cron/v3 v3.0.1
