@@ -201,6 +201,8 @@ export function describeEvent(event: FleetEvent): string {
       return "";
     case "wake":
       return [str("kind"), str("detail")].filter(Boolean).join(" · ");
+    case "delivery.excluded":
+      return excludedFiles(event).join(", ");
     case "verify.result": {
       const passed = p.passed === true;
       return `${str("name") || str("command")} ${passed ? "✓" : "✗"}`.trim();
@@ -208,6 +210,12 @@ export function describeEvent(event: FleetEvent): string {
     default:
       return firstLine(str("detail") || str("reason") || str("text") || "");
   }
+}
+
+/** The files a "delivery.excluded" event says were left out of the commit. */
+export function excludedFiles(event: FleetEvent): string[] {
+  const files = parsePayload(event).files;
+  return Array.isArray(files) ? files.filter((f): f is string => typeof f === "string") : [];
 }
 
 /** "Edit internal/app/main.go", "Bash go test ./...", or just the tool. */

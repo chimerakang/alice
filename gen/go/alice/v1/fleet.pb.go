@@ -153,8 +153,13 @@ type FleetProject struct {
 	// Language of the comments left on this project's GitHub issues, e.g.
 	// "zh-TW" or "en". Empty means the fleet's default.
 	IssueLanguage string `protobuf:"bytes,16,opt,name=issue_language,json=issueLanguage,proto3" json:"issue_language,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Path patterns left out of the commit a delivery makes for the agent: a
+	// matching file the agent left changed is put back and named in a
+	// "delivery.excluded" task event. The fleet's own defaults
+	// (fleet.deliver_exclude) apply as well and are not listed here.
+	DeliverExclude []string `protobuf:"bytes,17,rep,name=deliver_exclude,json=deliverExclude,proto3" json:"deliver_exclude,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *FleetProject) Reset() {
@@ -297,6 +302,13 @@ func (x *FleetProject) GetIssueLanguage() string {
 		return x.IssueLanguage
 	}
 	return ""
+}
+
+func (x *FleetProject) GetDeliverExclude() []string {
+	if x != nil {
+		return x.DeliverExclude
+	}
+	return nil
 }
 
 type FleetProjectList struct {
@@ -1184,12 +1196,16 @@ func (x *FleetVerificationList) GetVerifications() []*FleetVerification {
 
 // A task's work compared with where its branch left the default branch.
 type FleetDiff struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Base          string                 `protobuf:"bytes,1,opt,name=base,proto3" json:"base,omitempty"`
-	Stat          string                 `protobuf:"bytes,2,opt,name=stat,proto3" json:"stat,omitempty"`
-	Patch         string                 `protobuf:"bytes,3,opt,name=patch,proto3" json:"patch,omitempty"`
-	Untracked     []string               `protobuf:"bytes,4,rep,name=untracked,proto3" json:"untracked,omitempty"`
-	Truncated     bool                   `protobuf:"varint,5,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Base      string                 `protobuf:"bytes,1,opt,name=base,proto3" json:"base,omitempty"`
+	Stat      string                 `protobuf:"bytes,2,opt,name=stat,proto3" json:"stat,omitempty"`
+	Patch     string                 `protobuf:"bytes,3,opt,name=patch,proto3" json:"patch,omitempty"`
+	Untracked []string               `protobuf:"bytes,4,rep,name=untracked,proto3" json:"untracked,omitempty"`
+	Truncated bool                   `protobuf:"varint,5,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	// Changed files that none of the agent's file-editing tool calls named.
+	// A hint for the reviewer only: a file changed through a command is listed
+	// too. Empty when the agent's tool calls named no file at all.
+	Unattributed  []string `protobuf:"bytes,6,rep,name=unattributed,proto3" json:"unattributed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1257,6 +1273,13 @@ func (x *FleetDiff) GetTruncated() bool {
 		return x.Truncated
 	}
 	return false
+}
+
+func (x *FleetDiff) GetUnattributed() []string {
+	if x != nil {
+		return x.Unattributed
+	}
+	return nil
 }
 
 type FleetDeliveryItem struct {
@@ -3628,8 +3651,10 @@ type FleetProjectRequest struct {
 	// See FleetProject.issue_language. Empty returns the project to the
 	// fleet's default.
 	IssueLanguage string `protobuf:"bytes,10,opt,name=issue_language,json=issueLanguage,proto3" json:"issue_language,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// See FleetProject.deliver_exclude. The whole list is replaced.
+	DeliverExclude []string `protobuf:"bytes,11,rep,name=deliver_exclude,json=deliverExclude,proto3" json:"deliver_exclude,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *FleetProjectRequest) Reset() {
@@ -3730,6 +3755,13 @@ func (x *FleetProjectRequest) GetIssueLanguage() string {
 		return x.IssueLanguage
 	}
 	return ""
+}
+
+func (x *FleetProjectRequest) GetDeliverExclude() []string {
+	if x != nil {
+		return x.DeliverExclude
+	}
+	return nil
 }
 
 // An open GitHub issue of a project, as offered for dispatch.
@@ -4374,7 +4406,7 @@ const file_alice_v1_fleet_proto_rawDesc = "" +
 	"\tthread_id\x18\x02 \x01(\x05R\bthreadId\"^\n" +
 	"\x12FleetProjectBudget\x12\"\n" +
 	"\rtask_cost_usd\x18\x01 \x01(\x01R\vtaskCostUsd\x12$\n" +
-	"\x0edaily_cost_usd\x18\x02 \x01(\x01R\fdailyCostUsd\"\xe6\x04\n" +
+	"\x0edaily_cost_usd\x18\x02 \x01(\x01R\fdailyCostUsd\"\x8f\x05\n" +
 	"\fFleetProject\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1b\n" +
@@ -4395,7 +4427,8 @@ const file_alice_v1_fleet_proto_rawDesc = "" +
 	"updated_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12)\n" +
 	"\x10github_available\x18\x0e \x01(\bR\x0fgithubAvailable\x12\x16\n" +
 	"\x06serial\x18\x0f \x01(\bR\x06serial\x12%\n" +
-	"\x0eissue_language\x18\x10 \x01(\tR\rissueLanguage\"F\n" +
+	"\x0eissue_language\x18\x10 \x01(\tR\rissueLanguage\x12'\n" +
+	"\x0fdeliver_exclude\x18\x11 \x03(\tR\x0edeliverExclude\"F\n" +
 	"\x10FleetProjectList\x122\n" +
 	"\bprojects\x18\x01 \x03(\v2\x16.alice.v1.FleetProjectR\bprojects\"\xe8\v\n" +
 	"\tFleetTask\x12\x0e\n" +
@@ -4491,13 +4524,14 @@ const file_alice_v1_fleet_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"Z\n" +
 	"\x15FleetVerificationList\x12A\n" +
-	"\rverifications\x18\x01 \x03(\v2\x1b.alice.v1.FleetVerificationR\rverifications\"\x85\x01\n" +
+	"\rverifications\x18\x01 \x03(\v2\x1b.alice.v1.FleetVerificationR\rverifications\"\xa9\x01\n" +
 	"\tFleetDiff\x12\x12\n" +
 	"\x04base\x18\x01 \x01(\tR\x04base\x12\x12\n" +
 	"\x04stat\x18\x02 \x01(\tR\x04stat\x12\x14\n" +
 	"\x05patch\x18\x03 \x01(\tR\x05patch\x12\x1c\n" +
 	"\tuntracked\x18\x04 \x03(\tR\tuntracked\x12\x1c\n" +
-	"\ttruncated\x18\x05 \x01(\bR\ttruncated\"?\n" +
+	"\ttruncated\x18\x05 \x01(\bR\ttruncated\x12\"\n" +
+	"\funattributed\x18\x06 \x03(\tR\funattributed\"?\n" +
 	"\x11FleetDeliveryItem\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x16\n" +
 	"\x06detail\x18\x02 \x01(\tR\x06detail\"\xb5\x01\n" +
@@ -4712,7 +4746,7 @@ const file_alice_v1_fleet_proto_rawDesc = "" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12#\n" +
 	"\rignore_budget\x18\x02 \x01(\bR\fignoreBudget\",\n" +
 	"\x12FleetCancelRequest\x12\x16\n" +
-	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xf6\x02\n" +
+	"\x06reason\x18\x01 \x01(\tR\x06reason\"\x9f\x03\n" +
 	"\x13FleetProjectRequest\x12\x1b\n" +
 	"\trepo_path\x18\x01 \x01(\tR\brepoPath\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
@@ -4725,7 +4759,8 @@ const file_alice_v1_fleet_proto_rawDesc = "" +
 	"\rbranch_prefix\x18\b \x01(\tR\fbranchPrefix\x12\x16\n" +
 	"\x06serial\x18\t \x01(\bR\x06serial\x12%\n" +
 	"\x0eissue_language\x18\n" +
-	" \x01(\tR\rissueLanguage\"\xb4\x01\n" +
+	" \x01(\tR\rissueLanguage\x12'\n" +
+	"\x0fdeliver_exclude\x18\v \x03(\tR\x0edeliverExclude\"\xb4\x01\n" +
 	"\n" +
 	"FleetIssue\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x05R\x06number\x12\x14\n" +

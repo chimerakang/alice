@@ -130,6 +130,12 @@ type FleetConfig struct {
 	// that half of the rule off.
 	ResearchLabels       []string `json:"research_labels"`
 	ResearchTitleMarkers []string `json:"research_title_markers"`
+	// DeliverExclude are path patterns left out of the commit a delivery
+	// makes for the agent, in every project; each project can add its own.
+	// A matching file the agent left changed is put back and named in a
+	// "delivery.excluded" task event. See fleet.ExcludeMatcher for the
+	// syntax, e.g. "CLAUDE.md", "*.log", "gen/go/**/*.pb.go", "node_modules/".
+	DeliverExclude []string `json:"deliver_exclude"`
 	// OwnerUserID is the Telegram user the fleet reports to, and the only
 	// one who may approve, merge or wave a task through. Defaults to the
 	// first of allowed_user_ids.
@@ -315,7 +321,7 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 		DefaultModel:     defaultModel,
 		Budget:           budget,
 	}
-	deliverer := &fleet.Deliverer{Store: store, DirectPRDoneOnMerge: cfg.DirectPRDoneOnMerge}
+	deliverer := &fleet.Deliverer{Store: store, DirectPRDoneOnMerge: cfg.DirectPRDoneOnMerge, DefaultExclude: cfg.DeliverExclude}
 	// The tracker still ticks checklist items; what the issue is told, and
 	// when it is closed, is FleetIssueSync's.
 	issues := &fleet.IssueTracker{Store: store, NoComments: true}

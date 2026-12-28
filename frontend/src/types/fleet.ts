@@ -39,6 +39,8 @@ export interface FleetProject {
   serial?: boolean;
   /** Language of the comments left on the project's GitHub issues; empty is the fleet's default. */
   issue_language?: string;
+  /** Path patterns a delivery leaves out of its commit. */
+  deliver_exclude?: string[];
   branch_prefix: string;
   budget: FleetProjectBudget | null;
   topics: FleetTopic[];
@@ -253,6 +255,8 @@ export interface FleetDiff {
   patch: string;
   untracked: string[];
   truncated: boolean;
+  /** Changed files none of the agent's file-editing tool calls named; a hint only. */
+  unattributed?: string[];
 }
 
 export interface FleetCounts {
@@ -352,6 +356,8 @@ export interface FleetProjectRequest {
   serial?: boolean;
   /** Empty returns the project to the fleet's default. */
   issue_language?: string;
+  /** The whole list is replaced. */
+  deliver_exclude?: string[];
   budget?: FleetProjectBudget;
   /** Empty or absent leaves the target branch unchanged. */
   default_branch?: string;

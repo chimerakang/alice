@@ -115,6 +115,7 @@
     "gh_token_refresh_minutes": 30,
     "research_labels": ["research"],
     "research_title_markers": ["[Research]"],
+    "deliver_exclude": [],
     "dashboard_url": "",
     "startup_resume_limit": 2,
     "owner_user_id": 0,

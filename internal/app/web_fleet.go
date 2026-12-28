@@ -305,6 +305,7 @@ func fleetProjectProto(p fleet.Project, topics []topicBinding) *alicev1.FleetPro
 		VerifyCommands:  append([]string{}, p.VerifyCommands...),
 		MaxConcurrent:   int32(p.MaxConcurrent),
 		Serial:          p.Serial,
+		DeliverExclude:  append([]string{}, p.DeliverExclude...),
 		IssueLanguage:   strings.TrimSpace(p.Bindings[FleetProjectBindingIssueLanguage]),
 		BranchPrefix:    p.BranchPrefix,
 		GithubAvailable: p.Remote != "",
@@ -669,6 +670,7 @@ func (wi *WebInterface) fleetTaskDiff(ctx context.Context, svc *FleetService, r 
 	return &alicev1.FleetDiff{
 		Base: diff.Base, Stat: diff.Stat, Patch: diff.Patch,
 		Untracked: append([]string{}, diff.Untracked...), Truncated: diff.Truncated,
+		Unattributed: svc.unattributedFiles(ctx, r.PathValue("id"), diff),
 	}, nil
 }
 
@@ -748,6 +750,7 @@ func (wi *WebInterface) fleetRegisterProject(ctx context.Context, svc *FleetServ
 		VerifyCommands: fleetCleanCommands(req.VerifyCommands),
 		MaxConcurrent:  int(req.MaxConcurrent),
 		Serial:         req.Serial,
+		DeliverExclude: append([]string{}, req.DeliverExclude...),
 	}
 	language, err := fleetIssueLanguageRequest(req.IssueLanguage)
 	if err != nil {
@@ -810,6 +813,7 @@ func (wi *WebInterface) fleetUpdateProject(ctx context.Context, svc *FleetServic
 			p.VerifyCommands = fleetCleanCommands(req.VerifyCommands)
 			p.MaxConcurrent = int(req.MaxConcurrent)
 			p.Serial = req.Serial
+			p.DeliverExclude = append([]string{}, req.DeliverExclude...)
 			if language == "" {
 				delete(p.Bindings, FleetProjectBindingIssueLanguage)
 			} else {

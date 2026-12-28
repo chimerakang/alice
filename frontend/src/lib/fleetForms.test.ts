@@ -62,6 +62,14 @@ describe("project form", () => {
     expect(projectRequest(english).req?.issue_language).toBe("en");
   });
 
+  it("lists the paths left out of delivery one per line, and sends an empty list for none", () => {
+    expect(projectDraft(project).exclude).toBe("");
+    expect(projectRequest(projectDraft(project)).req?.deliver_exclude).toEqual([]);
+    const excluding = projectDraft({ ...project, deliver_exclude: ["CLAUDE.md", "gen/"] } as FleetProject);
+    expect(excluding.exclude).toBe("CLAUDE.md\ngen/");
+    expect(projectRequest({ ...excluding, exclude: " CLAUDE.md \n\n *.log" }).req?.deliver_exclude).toEqual(["CLAUDE.md", "*.log"]);
+  });
+
   it("is not serial unless the project says so, and sends what the form holds", () => {
     expect(projectDraft(project).serial).toBe(false);
     expect(projectRequest(projectDraft(project)).req?.serial).toBe(false);
