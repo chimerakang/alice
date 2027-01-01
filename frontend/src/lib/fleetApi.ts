@@ -126,7 +126,40 @@ export interface FleetAuthStatus {
   token_valid: boolean;
 }
 
+export interface FleetToolStatus {
+  name: string;
+  command: string;
+  required: boolean;
+  status: "ok" | "known_path_only" | "not_found" | "not_executable" | "version_mismatch" | "timeout";
+  path?: string;
+  source?: string;
+  version?: string;
+  min_version?: string;
+  detail?: string;
+  guidance?: string;
+}
+
+/** A project's tool check. Holds names, paths and versions, never env values. */
+export interface FleetToolReport {
+  project_id: string;
+  checked_at: string;
+  run_as: string;
+  configured: boolean;
+  tools: FleetToolStatus[];
+  search_path: string[];
+  env_keys: string[];
+  blocking: string[];
+  warnings: string[];
+  task_id?: string;
+  /** Who ran the verification shown with a task: always Fleet, after the agent. */
+  verification_source?: string;
+}
+
 export const fleetApi = {
+  getProjectTools: (id: string) => request<FleetToolReport>("GET", `/api/fleet/projects/${enc(id)}/tools`),
+  recheckProjectTools: (id: string) => request<FleetToolReport>("POST", `/api/fleet/projects/${enc(id)}/tools/check`, {}, true),
+  getTaskTools: (id: string) => request<FleetToolReport>("GET", `/api/fleet/tasks/${enc(id)}/tools`),
+
   /** Sent with the stored token, so the answer is about this browser. */
   getAuthStatus: () => request<FleetAuthStatus>("GET", "/api/fleet/auth", undefined, true),
   getDigest: () => request<FleetDigest>("GET", "/api/fleet/digest"),

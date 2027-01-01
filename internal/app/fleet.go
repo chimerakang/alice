@@ -115,6 +115,10 @@ type FleetConfig struct {
 	// for a project that sets none of its own (binding issue_language).
 	// Empty uses defaultFleetIssueLanguage.
 	IssueLanguage string `json:"issue_language"`
+	// ProjectTools holds each project's tool environment and required
+	// tools, keyed by project ID (see fleet_toolenv.go). A project with no
+	// entry is dispatched as before.
+	ProjectTools map[string]FleetProjectToolsConfig `json:"project_tools"`
 	// GHTokenRefreshMinutes is how often alice reads gh's token again to
 	// hand it to gh commands directly, so they do not each read the
 	// keychain (see ghTokenSource). Zero uses
@@ -294,6 +298,12 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 	}
 	if cfg.ReportRoot, err = filepath.Abs(cfg.ReportRoot); err != nil {
 		return nil, fmt.Errorf("fleet.report_root: %w", err)
+	}
+
+	for id, tools := range cfg.ProjectTools {
+		if err := tools.validate(); err != nil {
+			return nil, fmt.Errorf("fleet.project_tools.%s: %w", id, err)
+		}
 	}
 
 	store, err := fleet.NewStore(db)

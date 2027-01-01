@@ -1278,6 +1278,27 @@
         "test": "Test",
         "file": "File"
       }
+    },
+    "tools": {
+      "title": "Tools",
+      "recheck": "Re-check",
+      "name": "Tool",
+      "status": "Status",
+      "path": "Resolved path",
+      "version": "Version",
+      "required": "required",
+      "optional": "optional",
+      "run_as": "Checked as {{user}}",
+      "env_keys": "project env: {{keys}} (values hidden)",
+      "verify_source": "Verification results on this page come from Fleet's own run after the agent finished; commands the agent ran itself are not counted.",
+      "state": {
+        "ok": "On PATH",
+        "known_path_only": "Only at the declared path",
+        "not_found": "Not found",
+        "not_executable": "Not executable",
+        "version_mismatch": "Wrong version",
+        "timeout": "Probe timed out"
+      }
     }
   }
 }

@@ -355,6 +355,9 @@ func fleetCommanderDispatch(ctx context.Context, svc *FleetService, actor fleet.
 	if len(confirm) > 0 {
 		opts = confirm[0]
 	}
+	if err := svc.toolsGate(ctx, req.ProjectID); err != nil {
+		return fleet.Task{}, err
+	}
 	req.Model = strings.TrimSpace(req.Model)
 	var choice *fleetModelChoice
 	fixedCodexScout := req.Shape == fleet.ShapeScout && strings.EqualFold(strings.TrimSpace(svc.Config.ScoutBackend), fleetBackendCodex)

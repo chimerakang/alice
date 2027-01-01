@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -182,8 +183,18 @@ func (wi *WebInterface) fleetProjectVerify(ctx context.Context, svc *FleetServic
 		return nil, fleetBadRequest("the project has no verify commands; save some first")
 	}
 	steps := make([]verify.Step, 0, len(project.VerifyCommands))
+	var toolEnv []string
+	if cfg := svc.projectTools(project.ID); cfg.configured() {
+		report, err := svc.CheckProjectTools(ctx, project.ID)
+		if err != nil {
+			return nil, fleetBadRequest(err.Error())
+		}
+		toolEnv = effectiveToolEnv(os.Environ(), cfg, report)
+	}
 	for _, command := range project.VerifyCommands {
-		steps = append(steps, verify.Shell(command).WithTimeout(fleetVerifyStepTimeout))
+		step := verify.Shell(command).WithTimeout(fleetVerifyStepTimeout)
+		step.Env = toolEnv
+		steps = append(steps, step)
 	}
 	// Every command runs, so one failure does not hide the others.
 	report := verify.RunAll(ctx, project.RepoPath, steps...)

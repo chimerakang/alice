@@ -9,6 +9,7 @@ import StatusBadge from "@/components/StatusBadge";
 import TimelineEntry from "@/components/TimelineEntry";
 import ToolCallGantt from "@/components/ToolCallGantt";
 import FleetDecisionContext from "@/components/fleet/FleetDecisionContext";
+import FleetToolsPanel from "@/components/fleet/FleetToolsPanel";
 import FleetDeliverySummary from "@/components/fleet/FleetDeliverySummary";
 import FleetAcceptancePanel from "@/components/fleet/FleetAcceptancePanel";
 import FleetActions from "@/components/fleet/FleetActions";
@@ -88,6 +89,7 @@ export default function FleetTaskPage() {
 
   // Reads whatever events are new since the last read. Called on a timer
   // while the task is live and whenever the store learns the task changed.
+  const loadTools = useCallback(() => fleetApi.getTaskTools(id), [id]);
   const pullEvents = useCallback(async () => {
     if (!id || loading.current) return;
     loading.current = true;
@@ -297,6 +299,7 @@ export default function FleetTaskPage() {
           />
         )}
         {currentDelivery && <FleetAcceptancePanel delivery={currentDelivery} onChange={(result) => { setDeliveryRead({ key: deliveryKey, result }); void refreshTask(id); }} />}
+        <FleetToolsPanel load={loadTools} showSource />
         <FleetActions task={task} />
         {task.goal.trim() !== goalTitle && (
           <CollapsiblePanel title={t("fleet.task.original_brief")}>

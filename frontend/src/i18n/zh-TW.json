@@ -1277,6 +1277,27 @@
         "test": "測試",
         "file": "檔案"
       }
+    },
+    "tools": {
+      "title": "工具",
+      "recheck": "重新檢查",
+      "name": "工具",
+      "status": "狀態",
+      "path": "解析路徑",
+      "version": "版本",
+      "required": "必要",
+      "optional": "選用",
+      "run_as": "以 {{user}} 身分檢查",
+      "env_keys": "專案環境變數：{{keys}}（不顯示值）",
+      "verify_source": "此頁的驗證結果來自代理完成後 Fleet 另行執行的驗證；代理自行執行的命令不計入。",
+      "state": {
+        "ok": "PATH 可用",
+        "known_path_only": "僅指定路徑可用",
+        "not_found": "找不到",
+        "not_executable": "無執行權限",
+        "version_mismatch": "版本不符",
+        "timeout": "探測逾時"
+      }
     }
   }
 }

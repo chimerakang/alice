@@ -526,6 +526,7 @@
     "fleet_dv_verify_failed": "🧪 Checks failed: {passed}/{total} passed (run {run})",
     "fleet_dv_verify_not_run": "🧪 Checks: not run yet for this run",
     "fleet_dv_verify_not_configured": "🧪 Checks: no verify commands configured",
+    "fleet_dv_verify_source": "ℹ️ These checks were run by Fleet after the agent finished; commands the agent ran itself are not counted here",
     "fleet_dv_verify_previous": "↩️ Result shown is from an earlier run (run {run}): {passed}/{total} passed",
     "fleet_dv_stop": "⏹ Stopped: {reason}",
     "fleet_dv_note": "📦 Agent delivery note:\n{note}",
