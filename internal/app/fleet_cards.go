@@ -415,12 +415,27 @@ func (m *fleetCardManager) render(ctx context.Context, chatID int64, task fleet.
 		b.WriteString(line)
 	}
 	set := m.Fleet.TaskActions(ctx, task)
+	var accept acceptState
+	if task.Status == fleet.StatusReviewReady || task.Status == fleet.StatusDone {
+		var err error
+		if accept, err = m.Fleet.Acceptance(ctx, task.ID); err != nil {
+			log.Printf("[fleet] acceptance of task %s for its card: %v", task.ID, err)
+		}
+	}
+	if line := fleetItemsProgress(loc, accept); line != "" {
+		b.WriteString("\n" + line)
+	}
+	itemsOpen := false
 	for _, blocked := range set.Blocked {
+		itemsOpen = itemsOpen || blocked.Reason == fleetWhyItemsOpen
 		if blocked.Reason == fleetWhyAlreadyLanded {
 			continue // nothing left to do, not something in the way
 		}
 		b.WriteString("\n⚠️ ")
 		b.WriteString(loc("fleet_card_blocked", fleetBlockVars(loc, blocked, task.Status)))
+	}
+	if itemsOpen {
+		b.WriteString("\n" + fleetItemsNext(loc, task.ID, accept, m.detailsURL(task.ID)))
 	}
 	if task.PRURL != "" {
 		b.WriteString("\n🔗 ")
