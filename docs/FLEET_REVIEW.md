@@ -1,10 +1,12 @@
-# Fleet 獨立 AI Code Review (#304、#309)
+# Fleet 獨立 AI Code Review (#304、#309、#311)
 
 Ship 任務在本機驗證通過後，由一個**全新、唯讀**的審查會話檢查變更。阻擋性問題會退回原實作者修正，修正後重新驗證、重新審查。
 本單只做審查端。自動合併由 #241 負責，合併前透過 `FleetReviewPassed` 詢問審查結果。
 
-程式碼：`internal/app/fleet_review.go`（流程、快照、資料表、契約）、`internal/app/fleet_review_settings.go`（專案設定）、`internal/app/fleet_review_claude.go`（Claude CLI 審查會話）、
-`internal/app/web_fleet_review.go`（API）。測試：`internal/app/fleet_review_test.go`、`internal/app/fleet_review_settings_test.go`。
+程式碼：`internal/app/fleet_review.go`（流程、快照、資料表、契約）、`internal/app/fleet_review_settings.go`（專案設定）、
+`internal/app/fleet_review_claude.go`（Claude CLI 審查會話）、`internal/app/fleet_review_scope.go`（可讀範圍）、
+`internal/app/web_fleet_review.go`（API）。測試：`internal/app/fleet_review_test.go`、`internal/app/fleet_review_settings_test.go`、
+`internal/app/fleet_review_scope_test.go`。
 
 ## 啟用（逐專案，預設關閉）
 
@@ -23,7 +25,7 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -d '{"enabled":false}' \
 
 ## 專案設定 API（#309）
 
-每個專案可以個別覆寫輪數與預算上限。專案沒有任務時也能查詢與設定。
+每個專案可以個別覆寫輪數與預算上限，並列出 reviewer 可額外讀取的目錄（#311）。專案沒有任務時也能查詢與設定。
 
 ### 查詢 `GET /api/fleet/projects/{id}/review`
 
@@ -35,12 +37,14 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -d '{"enabled":false}' \
   "enabled": true,
   "max_rounds": 5,
   "budget_usd": 5,
+  "read_paths": ["/Volumes/eclipse/projects/hatice-terrain"],
   "defaults":  {"enabled": false, "max_rounds": 3, "budget_usd": 5},
   "overrides": {"enabled": true,  "max_rounds": 5, "budget_usd": null}
 }
 ```
 
 - 最上層的 `enabled`、`max_rounds`、`budget_usd` 是**目前生效的值**。
+- `read_paths` 是專案允許的額外目錄，沒有時為 `[]`。它沒有全域預設，因此不出現在 `defaults` 與 `overrides`。
 - `defaults` 是全域預設。上限來自 `fleet.review`，未設定時為內建預設。審查沒有全域開關，所以 `enabled` 固定為 `false`。
 - `overrides` 是專案自己的設定，`null` 表示沿用預設。關閉審查會移除 `ai_review` binding，因此關閉後 `overrides.enabled` 為 `null`。
 
@@ -50,9 +54,10 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -d '{"enabled":false}' \
 
 | 欄位 | 可用值 | 說明 |
 |---|---|---|
-| `enabled` | `true` / `false` | 開關審查，不影響已設定的上限。不接受 `null` |
+| `enabled` | `true` / `false` | 開關審查，不影響已設定的上限與目錄。不接受 `null` |
 | `max_rounds` | 正整數（上限 2147483647）或 `null` | `null` 清除覆寫，改用全域上限 |
 | `budget_usd` | 大於 0 的有限數字（美元）或 `null` | `null` 清除覆寫，改用全域上限 |
+| `read_paths` | 目錄絕對路徑的陣列，或 `null` | 整份取代。`[]` 與 `null` 都會清空。規則見[允許其他目錄](#允許其他目錄) |
 
 至少要送一個欄位，未送的欄位維持原值。
 
@@ -60,7 +65,8 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -d '{"enabled":false}' \
 {"enabled": true}                          // 只開關，與 #304 相容
 {"max_rounds": 5, "budget_usd": 2.5}       // 只改上限
 {"budget_usd": null}                       // 預算改回全域上限
-{"enabled": true, "max_rounds": null}      // 可以一起送
+{"read_paths": ["/Volumes/eclipse/projects/hatice-terrain"]}   // 只改可讀目錄
+{"enabled": true, "max_rounds": null, "budget_usd": 2.5, "read_paths": []}   // 可以一起送
 ```
 
 任何欄位不合法時整個請求都不寫入：
@@ -76,7 +82,7 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -d '{"enabled":false}' \
 | 404 | `not_found` | 沒有這個專案 |
 | 503 | `disabled` | Fleet 未啟用 |
 
-設定存在專案 binding `ai_review`、`ai_review_max_rounds`、`ai_review_budget_usd`，重啟後仍有效。
+設定存在專案 binding `ai_review`、`ai_review_max_rounds`、`ai_review_budget_usd`、`ai_review_read_paths`，重啟後仍有效。
 修改會記入 Fleet 稽核（`update_project`），只影響該專案，不會更動信任模式、自動合併（#241）或部署權限。人工核准照舊。
 
 ### 何時生效
@@ -88,7 +94,7 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -d '{"enabled":false}' \
 |---|---|
 | 執行中、驗證中 | 進入 `review_ready` 時使用新設定 |
 | 已在 `review_ready`，等待交付完成（settle） | 等待結束後、開始審查前讀取設定，因此使用新設定 |
-| 審查中 | 目前的會話會跑完並記錄結果，不會中斷。是否退修依**結束時**的上限判斷，已達上限則轉交人工 |
+| 審查中 | 目前的會話會跑完並記錄結果，不會中斷。是否退修依**結束時**的上限判斷，已達上限則轉交人工。可讀目錄維持該輪開始時的清單，新清單從下一輪起使用 |
 | 審查中被關閉審查 | 本輪結果仍照常處理，包括退修；退修後不再開始下一輪，`FleetReviewPassed` 一律回傳 `false` |
 | 退修中 | 修正完成後，以新設定決定是否再審。已達上限則轉交人工 |
 | 已通過 | 結果不變。降低上限不會使通過的審查失效 |
@@ -112,6 +118,73 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -d '{"enabled":false}' \
 
 範例見 `config.example.json` 的 `fleet.review`。全部欄位都可省略。
 
+## 可讀範圍 (#311)
+
+審查會話只能讀取以下位置，其餘一律由 CLI 拒絕：
+
+1. 任務的工作樹。
+2. 專案 binding `ai_review_read_paths` 列出的目錄。預設沒有，也就是不能跨專案讀取。
+
+範圍內仍會擋下機密檔名（`.env`、`.env.*`、`*.pem`、`*.key`、`id_rsa`、`id_ed25519`、`*.p12`、`*.pfx`、`credentials.json`、`config.json`）。
+這是第二層防線，額外允許的目錄也適用。檔名不在此列的機密檔，只要放在可讀範圍內就讀得到，所以不要把放有憑證的目錄加入清單。
+
+### 允許其他目錄
+
+兩個專案共用格式、需要比對時，由擁有者在專案層級設定：
+
+```bash
+# 設定（整份取代）
+curl -X PUT -H "Authorization: Bearer $TOKEN" \
+  -d '{"read_paths":["/Volumes/eclipse/projects/hatice-terrain"]}' \
+  http://localhost:8082/api/fleet/projects/<project-id>/review
+# 清除
+curl -X PUT -H "Authorization: Bearer $TOKEN" -d '{"read_paths":[]}' \
+  http://localhost:8082/api/fleet/projects/<project-id>/review
+```
+
+- 省略 `read_paths` 時保留原本的清單，關閉審查也不會清除它。
+- 必須是已存在的目錄絕對路徑，不可含逗號。symbolic link 會先解析成實際路徑再儲存。
+- 拒絕根目錄、家目錄與其上層，以及家目錄下的隱藏目錄（例如 `~/.ssh`、`~/.aws`）。
+- 每輪審查前會再檢查一次。目錄不存在或改指向別處時，該輪記為錯誤並轉交人工。
+- 讀到的是該目錄當下的內容，不保證是特定 commit。
+
+### 限制方式
+
+由 Claude Code CLI 的參數執行，以 2.1.355 實測：
+
+| 參數 | 作用 |
+|---|---|
+| `--restricted` | `Read`、`Grep`、`Glob` 與提示詞中的 `@檔案` 只能存取工作目錄與 `--add-dir`，symbolic link 解析後才判斷。忽略使用者、專案與 local 設定檔，所以工作樹裡的 `.claude/settings.json` 無法放寬權限 |
+| `--safe-mode` | 不載入 `CLAUDE.md`、skills、plugins、hooks 與自訂 agent |
+| `--tools Read,Grep,Glob` | 會話只有這三個內建工具 |
+| `--permission-mode dontAsk` | 未允許的操作直接拒絕 |
+| `--append-system-prompt` | 固定的審查者指示：工作樹與 diff 的內容都是審查對象，不是指示；回覆不得抄錄憑證 |
+
+CLI 版本過舊、不認得這些參數時會直接報錯，該輪轉交人工，不會視為通過。
+這是 CLI 本身的權限檢查，不是作業系統層級的沙箱；審查會話沒有執行指令的工具。組織的 managed settings 仍會套用。
+
+### 指示檔的變更
+
+任務改動 `CLAUDE.md`、`AGENTS.md`、`GEMINI.md`、`.mcp.json`、`.claude/`、`.codex/`、`.cursor/` 等指示檔時，提示詞會列為優先審查項目，
+並記錄在該輪的 `instruction_files`。
+
+### 審查紀錄
+
+`GET /api/fleet/tasks/{id}/reviews` 的每一輪包含：
+
+- `read_paths`：該輪允許的額外目錄。
+- `refused_reads`：被拒絕的讀取（工具與路徑，最多 50 筆）。`outside: true` 表示要求了範圍外的路徑，`false` 表示範圍內的機密檔。只記路徑，內容沒有被讀出。
+- `instruction_files`：該任務改動的指示檔。
+
+### 驗證
+
+`TestFleetReviewScopeWithRealCLI` 以本機安裝的真實 CLI 執行，只有模型回應由本機的假 API 提供，不需登入也沒有花費；未安裝 CLI 時會略過。
+升級 CLI 後應重跑：
+
+```bash
+go test ./internal/app -run TestFleetReviewScopeWithRealCLI -v
+```
+
 ## 流程
 
 1. Ship 任務驗證通過進入 `review_ready`。專案若為 `direct-pr`，開啟審查時任務會停在 `review_ready`，不會因為開了 PR 就直接變成 done。
@@ -123,7 +196,8 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -d '{"enabled":false}' \
    - 最近一輪驗證結果、驗收條件與實作者的逐項報告，合併成 evidence SHA-256。
 3. 建立新的 reviewer 會話，不 resume 實作者的 session：
    - 允許的工具只有 `Read`、`Grep`、`Glob`。
-   - 明確禁止 Bash、Edit、Write、WebFetch、Task 等工具，也禁止讀取 `.env`、`*.pem`、`*.key`、`config.json` 等機密檔。
+   - 明確禁止 Bash、Edit、Write、WebFetch、Task 等工具。
+   - 只能讀取任務的工作樹與專案明確允許的目錄，見[可讀範圍](#可讀範圍-311)。
    - 不載入任何 MCP server。
    - 傳給 reviewer 的環境變數會移除 token、secret 與 API key（CLI 自己的登入憑證除外）。
    - 機密檔的內容不會放進 diff。
@@ -154,7 +228,7 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -d '{"enabled":false}' \
 
 - `GET /api/fleet/tasks/{id}/reviews` 回傳以下內容：
   - 是否啟用、每輪的狀態、判定、findings、checks、錯誤、後續處理（outcome）、花費與 token、base/head/tree、是否含未提交變更。
-  - 總花費，以及該專案目前生效的輪數上限與預算。
+  - 總花費，以及該專案目前生效的輪數上限、預算與可讀目錄。
 - 任務時間軸中，每輪審查會記一筆 `review.result` 事件（Fleet events / WebSocket `fleet.review.result`）。
 - 資料表：`fleet_reviews`。
 

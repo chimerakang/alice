@@ -14,7 +14,9 @@ import (
 //
 //	GET /api/fleet/tasks/{id}/reviews   the task's rounds, spend and result
 //	GET /api/fleet/projects/{id}/review the project's settings, with or without tasks
-//	PUT /api/fleet/projects/{id}/review {"enabled": true|false, "max_rounds": n|null, "budget_usd": x|null}
+//	PUT /api/fleet/projects/{id}/review {"enabled": true|false, "max_rounds": n|null, "budget_usd": x|null, "read_paths": ["/abs/dir"]|null}
+//
+// A PUT changes only the fields it holds.
 func (wi *WebInterface) registerFleetReviewRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/fleet/tasks/{id}/reviews", wi.fleetHandler(false, wi.fleetTaskReviews))
 	mux.HandleFunc("GET /api/fleet/projects/{id}/review", wi.fleetHandler(false, wi.fleetGetProjectReview))
@@ -59,7 +61,7 @@ func (wi *WebInterface) fleetSetProjectReview(ctx context.Context, svc *FleetSer
 func parseFleetReviewChange(body *structpb.Struct) (fleetReviewChange, error) {
 	var change fleetReviewChange
 	if len(body.GetFields()) == 0 {
-		return change, fleetBadRequest("body must set at least one of enabled, max_rounds and budget_usd")
+		return change, fleetBadRequest("body must set at least one of enabled, max_rounds, budget_usd and read_paths")
 	}
 	for name, value := range body.GetFields() {
 		_, isNull := value.GetKind().(*structpb.Value_NullValue)
@@ -91,6 +93,20 @@ func parseFleetReviewChange(body *structpb.Struct) (fleetReviewChange, error) {
 			if !isNull {
 				change.BudgetUSD = &n
 			}
+		case "read_paths":
+			_, isList := value.GetKind().(*structpb.Value_ListValue)
+			if !isNull && !isList {
+				return change, errFleetReviewReadPaths
+			}
+			paths := []string{}
+			for _, item := range value.GetListValue().GetValues() {
+				dir, ok := item.GetKind().(*structpb.Value_StringValue)
+				if !ok {
+					return change, errFleetReviewReadPaths
+				}
+				paths = append(paths, dir.StringValue)
+			}
+			change.ReadPaths = &paths
 		default:
 			return change, fleetBadRequest("unknown field " + name)
 		}

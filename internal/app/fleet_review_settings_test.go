@@ -2,8 +2,11 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -261,5 +264,106 @@ func TestFleetReviewLimitsChangedDuringReview(t *testing.T) {
 	if len(v.Rounds) != 1 || v.Rounds[0].Status != fleetReviewChanges || v.Rounds[0].ReworkAt != nil ||
 		!strings.Contains(v.Rounds[0].Outcome, "1 of 1") || e.agentRuns() != 1 {
 		t.Fatalf("rounds %+v, agent runs %d", v.Rounds, e.agentRuns())
+	}
+}
+
+// read_paths follows the same partial updates as the limits, in one request
+// with them or alone, and a bad value in either refuses both.
+func TestFleetReviewSettingsReadPathsWithLimits(t *testing.T) {
+	e := newWebFleetEnv(t)
+	path := "/api/fleet/projects/" + e.project.ID + "/review"
+	shared, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(shared, link); err != nil {
+		t.Fatal(err)
+	}
+	want := func(step string, out map[string]any, enabled bool, rounds, budget float64, paths ...any) {
+		t.Helper()
+		if paths == nil {
+			paths = []any{}
+		}
+		if out["enabled"] != enabled || out["max_rounds"] != rounds || out["budget_usd"] != budget || !reflect.DeepEqual(out["read_paths"], paths) {
+			t.Fatalf("%s: %v", step, out)
+		}
+		if got := e.get(path); !reflect.DeepEqual(got, out) {
+			t.Fatalf("%s: GET says %v, want %v", step, got, out)
+		}
+	}
+	put := func(body string) map[string]any {
+		t.Helper()
+		code, out := e.call(http.MethodPut, path, body, true)
+		if code != http.StatusOK {
+			t.Fatalf("PUT %s: %d %v", body, code, out)
+		}
+		return out
+	}
+	rounds, budget := float64(defaultFleetReviewMaxRounds), defaultFleetReviewBudgetUSD
+
+	want("nothing set", e.get(path), false, rounds, budget)
+	want("paths alone", put(fmt.Sprintf(`{"read_paths":[%q]}`, link)), false, rounds, budget, shared) // stored resolved
+	want("limits keep paths", put(`{"max_rounds":2,"budget_usd":1.5}`), false, 2, 1.5, shared)
+	want("null rounds keeps paths", put(`{"enabled":true,"max_rounds":null}`), true, rounds, 1.5, shared)
+	want("null paths keeps limits", put(`{"read_paths":null}`), true, rounds, 1.5)
+	want("all at once", put(fmt.Sprintf(`{"enabled":true,"max_rounds":4,"budget_usd":2,"read_paths":[%q]}`, shared)), true, 4, 2, shared)
+
+	before := e.get(path)
+	for _, body := range []string{
+		`{"enabled":false,"max_rounds":9,"budget_usd":9,"read_paths":["/"]}`,
+		`{"max_rounds":9,"read_paths":["relative"]}`,
+		`{"max_rounds":9,"read_paths":[""]}`,
+		`{"max_rounds":9,"read_paths":[null]}`,
+		`{"max_rounds":9,"read_paths":{}}`,
+		fmt.Sprintf(`{"budget_usd":9,"read_paths":[%q,%q]}`, shared, filepath.Join(shared, "gone")),
+		`{"read_paths":[],"max_rounds":0}`,
+		`{"read_paths":[],"budget_usd":-1}`,
+		`{"read_paths":[],"enabled":null}`,
+		`{"read_paths":[],"readPaths":[]}`,
+	} {
+		if code, out := e.call(http.MethodPut, path, body, true); code != http.StatusBadRequest || out["code"] != "invalid" {
+			t.Errorf("PUT %s: %d %v", body, code, out)
+		}
+		if got := e.get(path); !reflect.DeepEqual(got, before) {
+			t.Fatalf("PUT %s changed the settings: %v", body, got)
+		}
+	}
+	if code, _ := e.call(http.MethodPut, path, `{"read_paths":[]}`, false); code != http.StatusUnauthorized {
+		t.Fatalf("no token: %d", code)
+	}
+
+	want("off keeps the rest", put(`{"enabled":false}`), false, 4, 2, shared)
+	found := false
+	for _, entry := range list(t, e.get("/api/fleet/audit?project="+e.project.ID), "entries") {
+		detail, _ := entry["detail"].(string)
+		found = found || entry["ok"] == true && strings.Contains(detail, "max rounds: 4") && strings.Contains(detail, "may also read: ["+shared+"]")
+	}
+	if !found {
+		t.Error("the audit log lacks the combined change")
+	}
+}
+
+// The reviewer session gets the project's directories and round limit together.
+func TestFleetReviewSessionUsesPathsAndLimits(t *testing.T) {
+	e := newReviewEnv(t, true, []string{"test -f work.txt"}, fleetReviewConfig{})
+	shared, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.setLimits(7, 2)
+	if _, err := e.svc.SetProjectReview(context.Background(), fleetActor(42), e.project.ID, true, &[]string{shared}); err != nil {
+		t.Fatal(err)
+	}
+	e.reviewer.replies = append(e.reviewer.replies, verdictReply(fleetVerdictPass, 0.1))
+	id := e.dispatch()
+	e.waitStatus(id, fleet.StatusReviewReady, fleetReviewPassed)
+	req := e.reviewer.calls[0]
+	if !reflect.DeepEqual(req.ReadPaths, []string{shared}) || !strings.Contains(req.Prompt, "round 1 of at most 7") {
+		t.Fatalf("request = %+v", req)
+	}
+	v := e.view(id)
+	if v.MaxRounds != 7 || v.BudgetUSD != 2 || !reflect.DeepEqual(v.ReadPaths, []string{shared}) || !reflect.DeepEqual(v.Rounds[0].ReadPaths, []string{shared}) {
+		t.Fatalf("view = %+v", v)
 	}
 }
