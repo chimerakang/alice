@@ -234,7 +234,7 @@ go test ./internal/app -run TestFleetReviewScopeWithRealCLI -v
 - **PR**：任務沒有 PR 時，`direct-pr` 與 `no-mistakes` 會 push 分支並建立 PR（已有則沿用），之後只更新同一個 PR。不做 force push，也不合併。`local-only` 不寫入遠端：由擁有者 push 並開 PR，否則轉交人工。
 - **核對**：遠端儲存庫、PR 所屬儲存庫與分支、PR head 等於審查的 head SHA、每個必要檢查、指定測試。只看該 head 的結果，舊提交晚到的結果不採用。
 - **不算通過**：skipped、cancelled、stale、neutral、缺少結果，都會繼續等到期限。同名檢查只要有一個失敗就算失敗。
-- **指定測試**：必須有同名且成功的 job step，或 job log 有列出該名稱且同一行沒有 skip。log 沒列出測試名稱時（例如 `go test` 未加 `-v`）視為未執行。
+- **指定測試**：只認測試執行器明確回報通過的紀錄，規則見[指定測試的判定](#指定測試的判定)。無法判定一律視為未執行。
 - **通過**：把執行連結、耗時與結果附給 reviewer，自動重新審查。同一提交拿到證據後又回覆 `awaiting_ci`，轉交人工。
 - **失敗**：附失敗步驟與 log 結尾，改記為 `changes_requested`，依原有輪數、預算與無進展規則退修。
 - **轉交人工**：權限不足（401/403、`local-only` 需要 push）、`action_required`、PR 已關閉、超過期限。原因會寫明缺哪些檢查、連結與可選動作。
@@ -242,6 +242,38 @@ go test ./internal/app -run TestFleetReviewScopeWithRealCLI -v
 - **輪數與費用**：等待中的那一輪不計入 `max_rounds`（API 的 `rounds_used`），其費用仍計入預算。
 - **重啟與新提交**：等待狀態存在 `fleet_reviews.ci`，重啟後接續，不重開 PR、不重審。有新提交時舊的等待記為 `superseded`，對新版本重新審查。
 - `FleetReviewPassed` 在等待期間回傳 `false`。人工核准與合併限制不變。
+
+### 指定測試的判定
+
+程式碼：`internal/app/fleet_review_ci_log.go`。
+
+名稱出現在 log 裡不算證據。只有下列格式的**結果行**算數，名稱必須完全相符（大小寫與空白都算，不做部分比對）：
+
+| 執行器 | 通過行 | `tests` 可填 | 需要的設定 |
+|---|---|---|---|
+| Go `testing` | `--- PASS: TestX (0.01s)` | `TestX`、`TestX/sub` | `go test -v` |
+| pytest | `a/test_x.py::test_y PASSED`、`PASSED a/test_x.py::test_y` | 完整 node id 或 `test_y` | `-v` 或 `-rA` |
+| Python unittest | `test_y (pkg.Class) ... ok` | `test_y`、`pkg.Class.test_y` | `-v`；結果不在同一行（例如有 docstring）不支援 |
+| Vitest、Jest、`node:test` spec、Playwright list | `✓ suite > name 3ms`、`✔ name (1ms)`、`✓  1 [chromium] › a.spec.ts:3:1 › name (2s)` | 整個標題或最後一段 | verbose／list reporter |
+| Vitest 檔案摘要 | `✓ src/a.test.ts (7 tests) 86ms` | 檔案路徑 | 該檔案不可有略過或失敗 |
+| TAP | `ok 1 - name` | `name` | `# SKIP`、`# TODO` 不算 |
+| XCTest | `Test Case '-[Mod.Class testY]' passed (…)`、`Test Case 'Class.testY' passed (…)` | `testY`、`Class.testY` | `swift test`、`xcodebuild test` 原始輸出 |
+| Swift Testing | `✔ Test testY() passed after …` | `testY`、`testY()` 或顯示名稱 | 預設輸出 |
+| Gradle | `ClassName > testY() PASSED` | `testY`、`ClassName.testY` | `testLogging` 需列出 passed |
+| cargo test | `test mod::testy ... ok` | `testy`、`mod::testy` | 預設輸出 |
+| 專案自訂腳本（例如 hatice-terrain） | `PASS 名稱`、`PASS 名稱: 說明`、`ok   35.5s  名稱` | `名稱` | 必須從行首開始 |
+
+**不支援的格式一律視為未執行**，例如 `go test` 未加 `-v` 的 `ok  pkg 0.1s`、`go test -json`、pytest 的點號輸出（`....`）、`xcpretty`／`xcbeautify` 改寫後的輸出、CTest、.NET、PHPUnit、RSpec。需要指定這類測試時，讓 workflow 輸出上表的格式，或不要在 `ci_required` 填 `tests`。
+
+下列情況不算通過：
+
+- GitHub Actions 回顯的指令與環境變數（`##[group]Run …` 到 `##[endgroup]`）會先剔除。
+- 原始碼、檔案列表、grep 結果不是結果行。
+- 同名只要有一行回報失敗或跳過就不算，即使另有通過行、job 最後成功。Go 子測試或 pytest 參數案例失敗、跳過，母測試也不算。
+
+**step 名稱**：job 有成功的 step 名稱與指定名稱**完全相同**也算，但僅限含空白的描述性名稱（例如 `MCP smoke`），且 log 沒有回報該名稱失敗或跳過。`TestX` 這類識別字一律要有執行器回報；GitHub 為未命名 step 產生的 `Run <指令>` 不算。
+
+限制：判定依據是 log 文字。測試或腳本自己印出一行與結果格式完全相同的文字時，無法分辨。reviewer 重審時仍會取得執行連結。
 
 ## 重啟
 

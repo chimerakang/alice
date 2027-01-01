@@ -120,7 +120,7 @@ type ciEnv struct {
 // remote, the task may write to the remote by the time it is reviewed.
 func newCIEnv(t *testing.T, remote bool, cfg fleetReviewConfig, replies ...func(fleetReviewRequest, fleetReviewBinding) (fleetReviewerResult, error)) *ciEnv {
 	t.Helper()
-	e := &ciEnv{reviewEnv: newReviewEnv(t, true, []string{"test -f work.txt"}, cfg), host: &fakeCIHost{log: "=== RUN TestRender\n--- PASS: TestRender"}}
+	e := &ciEnv{reviewEnv: newReviewEnv(t, true, []string{"test -f work.txt"}, cfg), host: &fakeCIHost{log: "=== RUN TestRender\n--- PASS: TestRender (0.01s)"}}
 	e.svc.Review.ci = e.host
 	// A real remote, so that a direct-pr delivery after a rework can push.
 	bare := t.TempDir()
@@ -197,7 +197,7 @@ func TestFleetReviewCIDelayedPass(t *testing.T) {
 	}
 	// Green, but the named test was skipped.
 	e.host.set(func() {
-		e.host.conclusion, e.host.runSHA, e.host.log = "success", "", "=== RUN TestRender\n--- SKIP: TestRender"
+		e.host.conclusion, e.host.runSHA, e.host.log = "success", "", "=== RUN TestRender\n--- SKIP: TestRender (0.00s)"
 	})
 	e.poll()
 	if got := e.view(id).Rounds[0].CI.Checks[0]; got.State != fleetCICheckTestMissing || e.reviewer.count() != 1 {
@@ -345,14 +345,6 @@ func TestFleetReviewCIHelpers(t *testing.T) {
 	} {
 		if got := fleetRepoOf(url); got != want {
 			t.Errorf("fleetRepoOf(%q) = %q, want %q", url, got, want)
-		}
-	}
-	for i, c := range []struct {
-		log  string
-		want bool
-	}{{"--- PASS: TestA (0s)", true}, {"--- PASS: TestAB", false}, {"=== RUN TestA\n--- SKIP: TestA", false}, {"", false}} {
-		if got := fleetCITestRan("TestA", nil, c.log); got != c.want {
-			t.Errorf("case %d = %v", i, got)
 		}
 	}
 	// One failing run of a name outweighs a passing one.

@@ -1010,7 +1010,8 @@ problems the implementer can fix, and "needs_human" (or requires_human) for anyt
 When the only thing missing is a result that the project's CI produces for this change (for example another
 operating system or hardware), that is not for the owner: use "awaiting_ci", mark those items "unclear", and
 name the checks in ci_required (read the workflow files for the job names; list tests only when a specific one
-must have run, as its name appears in the job log or step list). Alice waits for them and asks you again.
+must have run, exactly as the test runner names it in its pass line, and only if the workflow makes the runner
+print one, as go test does only with -v). Alice waits for them and asks you again.
 Leave ci_required out of every other verdict.
 `, snap.TaskID, snap.BaseSHA, snap.HeadSHA, snap.TreeSHA)
 	return b.String()

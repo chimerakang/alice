@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/chimerakang/alice-core/fleet"
 	"github.com/chimerakang/alice-core/process"
@@ -284,47 +282,6 @@ func fleetCIPermissionError(err error) bool {
 		}
 	}
 	return false
-}
-
-var fleetCISkipRE = regexp.MustCompile(`(?i)\bskip`)
-
-// fleetCINames reports whether line names test as a whole word.
-func fleetCINames(line, test string) bool {
-	word := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' }
-	for from := 0; ; {
-		i := strings.Index(line[from:], test)
-		if i < 0 {
-			return false
-		}
-		start, end := from+i, from+i+len(test)
-		before, _ := utf8.DecodeLastRuneInString(line[:start])
-		after, _ := utf8.DecodeRuneInString(line[end:])
-		if (start == 0 || !word(before)) && (end == len(line) || !word(after)) {
-			return true
-		}
-		from = start + 1
-	}
-}
-
-// fleetCITestRan reports whether a successful job shows test as run: a step
-// of that name succeeded, or the log names it and no such line says skipped.
-func fleetCITestRan(test string, steps []fleetCIStep, logText string) bool {
-	for _, s := range steps {
-		if fleetCINames(s.Name, test) {
-			return s.Conclusion == "success"
-		}
-	}
-	found := false
-	for _, line := range strings.Split(logText, "\n") {
-		if !fleetCINames(line, test) {
-			continue
-		}
-		if fleetCISkipRE.MatchString(line) {
-			return false
-		}
-		found = true
-	}
-	return found
 }
 
 func fleetCITail(s string) string {
