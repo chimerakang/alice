@@ -109,6 +109,11 @@
     "base_fetch_timeout_seconds": 120,
     "require_verify_commands": false,
     "direct_pr_done_on_merge": false,
+    "auto_delivery": {
+      "enabled": false,
+      "interval_seconds": 120,
+      "max_forge_attempts": 3
+    },
     "reconcile_interval_minutes": 10,
     "stale_after_days": 7,
     "issue_language": "zh-TW",

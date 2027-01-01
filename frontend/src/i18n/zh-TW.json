@@ -1277,6 +1277,46 @@
         "test": "測試",
         "file": "檔案"
       }
+    },
+    "auto_delivery": {
+      "title": "自動交付",
+      "fleet_off": "Fleet 自動交付未啟用（fleet.auto_delivery.enabled）。",
+      "not_started": "尚未開始。",
+      "handoff": "人工接手",
+      "target": "目標分支",
+      "version": "版本",
+      "review": "獨立審查",
+      "ci": "CI",
+      "merged": "合併提交",
+      "issue_open": "Issue 保持開啟",
+      "run": "立即檢查",
+      "reset": "重新嘗試",
+      "in_progress": "進行中，會自動再次檢查。",
+      "stage": {
+        "new": "尚未開始",
+        "blocked": "已停止，需要人工處理",
+        "waiting": "等待 CI",
+        "manual": "檢查通過，待人工核准",
+        "opening_pr": "正在開 PR",
+        "pr_open": "PR 已開啟",
+        "merging": "合併中",
+        "merged": "已合併，正在回寫 Issue",
+        "closed": "已交付"
+      },
+      "review_state": {
+        "none": "尚未審查",
+        "passed": "通過",
+        "rejected": "此版本未通過",
+        "error": "錯誤",
+        "unavailable": "無法使用"
+      },
+      "ci_state": {
+        "none": "尚未檢查",
+        "passed": "通過",
+        "pending": "執行中",
+        "failed": "失敗",
+        "unknown": "無法判定"
+      }
     }
   }
 }

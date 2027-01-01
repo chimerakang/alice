@@ -145,6 +145,10 @@ type FleetConfig struct {
 	EpicTitlePattern string `json:"epic_title_pattern"`
 	// Milestone holds the rules for working through a whole milestone.
 	Milestone fleetMilestoneConfig `json:"milestone"`
+	// AutoDelivery carries verified ship tasks through pull request, CI,
+	// merge and issue write-back without the owner (#241). Off by default;
+	// each project must also opt in. See docs/FLEET_AUTO_DELIVERY.md.
+	AutoDelivery fleetAutoDeliveryConfig `json:"auto_delivery"`
 	// EpicChildrenHeading titles the sub-issue section appended to epics the
 	// dashboard creates. Defaults to "Sub-issues" when empty.
 	EpicChildrenHeading string `json:"epic_children_heading"`
@@ -230,6 +234,9 @@ type FleetService struct {
 	Accept *acceptStore
 	// Milestones works through whole GitHub milestones.
 	Milestones *milestoneBatches
+	// AutoDelivery carries review_ready tasks the rest of the way, when
+	// turned on.
+	AutoDelivery *fleetAutoDeliverer
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -367,6 +374,9 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 	if err := svc.attachMilestones(db); err != nil {
 		return nil, err
 	}
+	if svc.AutoDelivery, err = newFleetAutoDeliverer(svc, db); err != nil {
+		return nil, err
+	}
 	switch strings.ToLower(strings.TrimSpace(cfg.ScoutBackend)) {
 	case "", fleetBackendClaude:
 	case fleetBackendAuto, fleetBackendCodex:
@@ -414,6 +424,9 @@ func (f *FleetService) Start(ctx context.Context) error {
 	}
 	f.run("fleet.issue_sync", func() error { return f.IssueSync.Run(ctx, f.Bus) })
 	f.run("fleet.milestones", func() error { return f.Milestones.Run(ctx, f.Bus) })
+	if f.AutoDelivery != nil && f.Config.AutoDelivery.Enabled {
+		f.run("fleet.auto_delivery", func() error { return f.AutoDelivery.Run(ctx) })
+	}
 	return nil
 }
 

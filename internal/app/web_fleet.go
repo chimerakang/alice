@@ -80,6 +80,7 @@ func (wi *WebInterface) registerFleetRoutes(mux *http.ServeMux) {
 	command("POST /api/fleet/tasks/{id}/acceptance/{op}", wi.fleetAcceptanceOp)
 
 	wi.registerFleetProjectRoutes(mux)
+	wi.registerFleetAutoDeliveryRoutes(mux)
 }
 
 // fleetHandler wraps a fleet endpoint: recovery, the token check for

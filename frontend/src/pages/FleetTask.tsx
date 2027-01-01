@@ -10,6 +10,7 @@ import TimelineEntry from "@/components/TimelineEntry";
 import ToolCallGantt from "@/components/ToolCallGantt";
 import FleetDecisionContext from "@/components/fleet/FleetDecisionContext";
 import FleetDeliverySummary from "@/components/fleet/FleetDeliverySummary";
+import FleetAutoDeliveryPanel from "@/components/fleet/FleetAutoDeliveryPanel";
 import FleetAcceptancePanel from "@/components/fleet/FleetAcceptancePanel";
 import FleetActions from "@/components/fleet/FleetActions";
 import FleetUnavailable from "@/components/fleet/FleetUnavailable";
@@ -296,6 +297,7 @@ export default function FleetTaskPage() {
             onShowDiff={() => document.getElementById("fleet-task-diff")?.scrollIntoView({ behavior: "smooth" })}
           />
         )}
+        {task.shape === "ship" && <FleetAutoDeliveryPanel taskId={id} status={task.status} />}
         {currentDelivery && <FleetAcceptancePanel delivery={currentDelivery} onChange={(result) => { setDeliveryRead({ key: deliveryKey, result }); void refreshTask(id); }} />}
         <FleetActions task={task} />
         {task.goal.trim() !== goalTitle && (
