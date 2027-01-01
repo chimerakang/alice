@@ -3,7 +3,9 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -105,11 +107,29 @@ func (ghFleetIssueHost) PullRequest(ctx context.Context, dir string, number int)
 	return pr, nil
 }
 
-func (ghFleetIssueHost) LocalHead(ctx context.Context, dir, branch string) (string, string, error) {
-	out, err := ghFleetRun(ctx, dir, "git", "log", "-1", "--format=%H%n%s", "refs/heads/"+branch)
+func (ghFleetIssueHost) LocalCommit(ctx context.Context, dir, rev string) (string, string, error) {
+	out, err := ghFleetRun(ctx, dir, "git", "log", "-1", "--format=%H%n%s", rev, "--")
 	if err != nil {
 		return "", "", err
 	}
 	sha, subject, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
 	return sha, subject, nil
+}
+
+func (ghFleetIssueHost) RemoteContains(ctx context.Context, dir, remote, branch, commit string) (bool, error) {
+	fetchCtx, cancel := context.WithTimeout(ctx, ghFleetIssueTimeout)
+	defer cancel()
+	if err := (execAutoGit{}).Fetch(fetchCtx, dir, remote, branch); err != nil {
+		if errors.Is(fetchCtx.Err(), context.DeadlineExceeded) {
+			return false, fmt.Errorf("git fetch %s %s timed out", remote, branch)
+		}
+		return false, err
+	}
+	_, err := ghFleetRun(ctx, dir, "git", "merge-base", "--is-ancestor", commit, "refs/remotes/"+remote+"/"+branch)
+	// Exit status 1 is git's "no"; anything else is a failure to answer.
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	return err == nil, err
 }

@@ -117,6 +117,8 @@
     "reconcile_interval_minutes": 10,
     "stale_after_days": 7,
     "issue_language": "zh-TW",
+    "local_push_recheck_minutes": 30,
+    "local_push_recheck_days": 14,
     "gh_token_refresh_minutes": 30,
     "research_labels": ["research"],
     "research_title_markers": ["[Research]"],

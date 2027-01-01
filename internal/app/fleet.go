@@ -115,6 +115,15 @@ type FleetConfig struct {
 	// for a project that sets none of its own (binding issue_language).
 	// Empty uses defaultFleetIssueLanguage.
 	IssueLanguage string `json:"issue_language"`
+	// LocalPushRecheckMinutes is how often a local-only task that was
+	// approved but not yet pushed is compared with its remote, so its issue
+	// can be told of the push. Zero or less uses
+	// defaultFleetPushRecheckInterval.
+	LocalPushRecheckMinutes int `json:"local_push_recheck_minutes"`
+	// LocalPushRecheckDays is how long after approval that goes on. Zero
+	// uses defaultFleetPushRecheckWindow; a negative value turns it off, so
+	// only a sync asked for by hand looks at the remote.
+	LocalPushRecheckDays int `json:"local_push_recheck_days"`
 	// ProjectTools holds each project's tool environment and required
 	// tools, keyed by project ID (see fleet_toolenv.go). A project with no
 	// entry is dispatched as before.
@@ -371,7 +380,9 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 		Watcher:   &fleet.Watcher{Store: store, Runner: runner},
 		Commander: &fleet.Commander{Store: store, Scheduler: sched, Deliverer: deliverer, Issues: issues},
 		Bus:       &fleet.Bus{Store: store},
-		IssueSync: &FleetIssueSync{Store: store, Host: ghFleetIssueHost{}, DefaultLanguage: cfg.IssueLanguage},
+		IssueSync: &FleetIssueSync{Store: store, Host: ghFleetIssueHost{}, DefaultLanguage: cfg.IssueLanguage,
+			PushRecheckInterval: time.Duration(cfg.LocalPushRecheckMinutes) * time.Minute,
+			PushRecheckWindow:   time.Duration(cfg.LocalPushRecheckDays) * 24 * time.Hour},
 	}
 	if cfg.ReconcileIntervalMinutes >= 0 {
 		svc.Reconciler = &fleet.Reconciler{

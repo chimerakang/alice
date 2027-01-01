@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"regexp"
 	"sort"
@@ -65,7 +66,7 @@ func TestIssueCommentEnglishCoversEveryStage(t *testing.T) {
 		return issueSyncInput{
 			Loc: en, Stage: stage, Checks: checks,
 			Task:    fleet.Task{ID: "abc123", Branch: "alice/abc123", TrustMode: fleet.TrustDirectPR, PRURL: "https://example.test/pull/9", Goal: "ship it"},
-			Project: fleet.Project{DefaultBranch: "main"},
+			Project: fleet.Project{DefaultBranch: "main", Remote: "origin"},
 			Items:   []fleet.IssueItem{{ID: "item-1", Text: "first"}, {ID: "item-2", Text: "second"}},
 			Ticked:  []string{"first"},
 			PR:      &FleetPullRequest{State: "MERGED", Title: "the change", BaseBranch: "main", MergeCommit: "0123456789abcdef", Files: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"}},
@@ -87,7 +88,7 @@ func TestIssueCommentEnglishCoversEveryStage(t *testing.T) {
 		}
 	}
 	for _, stage := range []string{issueStageWorking, issueStageReview, issueStagePRReady, issueStageEvidenceComplete, issueStageMerged,
-		issueStageLocalMerged, issueStageUnconfirmed, issueStagePRClosed, issueStageProblem, issueStageCancelled, issueStageReport} {
+		issueStageLocalMerged, issueStagePushed, issueStageUnconfirmed, issueStagePRClosed, issueStageProblem, issueStageCancelled, issueStageReport} {
 		in := base(stage)
 		d := decideClose(in)
 		check(stage, renderIssueComment(in, d))
@@ -96,6 +97,9 @@ func TestIssueCommentEnglishCoversEveryStage(t *testing.T) {
 		check(stage+" without checks", renderIssueComment(in, closeDecision{}))
 		check(stage+" closed", renderIssueComment(in, closeDecision{AlreadyClosed: true}))
 	}
+	unread := base(issueStageLocalMerged)
+	unread.RemoteError = errors.New("no answer")
+	check("remote unread", renderIssueComment(unread, decideClose(unread)))
 	// The reasons decideClose can give for a merged change.
 	merged := base(issueStageMerged)
 	merged.Authorized = true

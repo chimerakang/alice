@@ -88,8 +88,12 @@ type FleetIssueHost interface {
 	UpsertComment(ctx context.Context, dir string, number int, marker, body string) error
 	CloseIssue(ctx context.Context, dir string, number int) error
 	PullRequest(ctx context.Context, dir string, number int) (FleetPullRequest, error)
-	// LocalHead describes the tip of a local branch.
-	LocalHead(ctx context.Context, dir, branch string) (sha, subject string, err error)
+	// LocalCommit describes the commit a local revision names.
+	LocalCommit(ctx context.Context, dir, rev string) (sha, subject string, err error)
+	// RemoteContains fetches a branch from a remote and reports whether it
+	// holds commit, at its tip or anywhere in its history. An error means
+	// the question could not be answered.
+	RemoteContains(ctx context.Context, dir, remote, branch, commit string) (bool, error)
 }
 
 // FleetIssueSync keeps GitHub issues informed of their fleet tasks.
@@ -105,8 +109,17 @@ type FleetIssueSync struct {
 	// DefaultLanguage is used for a project that names no language of its
 	// own. Empty uses defaultFleetIssueLanguage.
 	DefaultLanguage string
+	// PushRecheckInterval and PushRecheckWindow say how often, and for how
+	// long after it finished, a task landed on a local branch is checked
+	// against the remote. Zero uses the defaults; a negative window turns
+	// the re-checks off.
+	PushRecheckInterval time.Duration
+	PushRecheckWindow   time.Duration
 
 	mu sync.Mutex
+	// remoteChecked is when each local-only task was last compared with its
+	// remote. Losing it on a restart only costs one early check.
+	remoteChecked map[string]time.Time
 }
 
 // issueLocalizer returns a comment text by key, in one language.
@@ -176,6 +189,7 @@ type IssueSyncResult struct {
 	// inconclusive: the forge could not be read, so nothing was decided.
 	inconclusive bool
 	status       fleet.Status
+	commit       string
 }
 
 // Stages of a task as its issue is told about them.
@@ -186,10 +200,13 @@ const (
 	issueStageEvidenceComplete = "evidence_complete"
 	issueStageMerged           = "merged"
 	issueStageLocalMerged      = "local_merged"
-	issueStageUnconfirmed      = "unconfirmed"
-	issueStagePRClosed         = "pr_closed"
-	issueStageProblem          = "problem"
-	issueStageCancelled        = "cancelled"
+	// issueStagePushed is a local-only task whose commit has since reached
+	// the remote's target branch.
+	issueStagePushed      = "pushed"
+	issueStageUnconfirmed = "unconfirmed"
+	issueStagePRClosed    = "pr_closed"
+	issueStageProblem     = "problem"
+	issueStageCancelled   = "cancelled"
 	// issueStageReport is a finished scout task: it leaves a report and no
 	// change, so nothing about merging applies to it.
 	issueStageReport = "report"
@@ -248,10 +265,7 @@ func (s *FleetIssueSync) Reconcile(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if !isIssueTask(task) || time.Since(task.UpdatedAt) > fleetIssueSyncLookback {
-			continue
-		}
-		if s.settled(ctx, task) {
+		if !isIssueTask(task) || !s.needsRecheck(ctx, task) {
 			continue
 		}
 		if _, err := s.Sync(ctx, task.ID, IssueSyncOptions{}); err != nil {
@@ -269,6 +283,9 @@ type issueSyncRecord struct {
 	Hash    string `json:"hash"`
 	Settled bool   `json:"settled"`
 	Status  string `json:"status"`
+	// Commit is the task's commit, for one landed on a local branch. It is
+	// kept so the task can still be checked once its branch is gone.
+	Commit string `json:"commit,omitempty"`
 }
 
 // closeAuthorizationPending reports whether an operator's go-ahead is still
@@ -342,21 +359,30 @@ func (s *FleetIssueSync) Sync(ctx context.Context, taskID string, opts IssueSync
 	pending := s.closeAuthorizationPending(ctx, task.ID)
 	opts.AuthorizeClose = opts.AuthorizeClose || pending
 	res, err := s.sync(ctx, task, project, opts)
-	if err != nil {
+	var unread *remoteUnreadError
+	if (err != nil && !errors.As(err, &unread)) || (res != nil && res.inconclusive) {
+		// GitHub failed, not the remote check: retry on the next tick.
+		delete(s.remoteChecked, task.ID)
+	}
+	if err != nil && (unread == nil || res == nil || pending) {
 		s.recordError(ctx, task, err)
 		return res, err
+	}
+	if err != nil {
+		// The issue was told of the local merge; only the remote is unknown.
+		defer s.recordError(ctx, task, err)
 	}
 	if pending && res.inconclusive {
 		// Recording a result would use up the go-ahead.
 		return res, nil
 	}
-	payload := issueSyncRecord{Stage: res.Stage, Hash: res.CommentHash, Settled: res.Settled, Status: string(res.status)}
+	payload := issueSyncRecord{Stage: res.Stage, Hash: res.CommentHash, Settled: res.Settled, Status: string(res.status), Commit: res.commit}
 	// Record a result only when something changed: a quiet re-check must
 	// not grow the task's history.
 	if last, ok, _ := s.Store.LastEvent(ctx, task.ID, fleetEventIssueSyncResult); !ok || pending || !sameSyncRecord(last.Payload, payload) || s.errorAfter(ctx, task.ID, last.ID) {
 		_, _ = s.Store.AppendEvent(ctx, task.ID, fleetEventIssueSyncResult, payload)
 	}
-	return res, nil
+	return res, err
 }
 
 // syncedBefore reports whether a sync was ever tried for the task. A failed
@@ -415,8 +441,13 @@ type issueSyncInput struct {
 	PR *FleetPullRequest
 	// PRError is why the forge could not be asked or did not answer.
 	PRError string
-	// LocalSHA and LocalSubject describe the branch tip for a local merge.
+	// LocalSHA and LocalSubject describe the task's commit for a local merge.
 	LocalSHA, LocalSubject string
+	// RemoteError is why the remote could not be checked for that commit.
+	RemoteError error
+	// Rechecked is true while a local merge will be compared with the
+	// remote again.
+	Rechecked bool
 
 	// Issue is the issue as it is now; nil when it could not be read.
 	Issue *ghissue.IssueContext
@@ -471,8 +502,11 @@ func decideClose(in issueSyncInput) closeDecision {
 		return closeDecision{AlreadyClosed: true}
 	}
 	switch in.Stage {
-	case issueStageMerged, issueStageEvidenceComplete:
+	case issueStageMerged, issueStagePushed, issueStageEvidenceComplete:
 	case issueStageLocalMerged:
+		if in.RemoteError != nil {
+			return closeDecision{Reason: in.t("fleet_issue_keep_remote_unread")}
+		}
 		return closeDecision{Reason: in.t("fleet_issue_keep_local_only")}
 	case issueStageUnconfirmed:
 		return closeDecision{Reason: in.t("fleet_issue_keep_unconfirmed")}
@@ -572,10 +606,21 @@ func renderIssueComment(in issueSyncInput, d closeDecision) string {
 		writeIssueSummary(&sb, in)
 		writeIssueAcceptance(&sb, in, true)
 	case issueStageLocalMerged:
-		fmt.Fprintf(&sb, "%s\n\n- %s\n", in.t("fleet_issue_heading", "title", in.t("fleet_issue_title_local"), "task", task.ID), in.t("fleet_issue_line_local", "branch", issueTargetBranch(task, in.Project)))
-		if in.LocalSHA != "" {
-			fmt.Fprintf(&sb, "- %s\n", in.t("fleet_issue_line_commit_subject", "sha", shortSHA(in.LocalSHA), "subject", in.LocalSubject))
+		line := "fleet_issue_line_local"
+		if in.RemoteError != nil {
+			line = "fleet_issue_line_local_unread"
 		}
+		fmt.Fprintf(&sb, "%s\n\n- %s\n", in.t("fleet_issue_heading", "title", in.t("fleet_issue_title_local"), "task", task.ID), in.t(line, "branch", issueTargetBranch(task, in.Project)))
+		writeIssueLocalCommit(&sb, in)
+		if in.Project.Remote != "" {
+			fmt.Fprintf(&sb, "- %s\n", in.t("fleet_issue_line_local_rule", "branch", issueRemoteBranch(task, in.Project)))
+		}
+		writeIssueFacts(&sb, in)
+		writeIssueSummary(&sb, in)
+		writeIssueAcceptance(&sb, in, true)
+	case issueStagePushed:
+		fmt.Fprintf(&sb, "%s\n\n- %s\n", in.t("fleet_issue_heading", "title", in.t("fleet_issue_title_pushed"), "task", task.ID), in.t("fleet_issue_line_pushed", "branch", issueRemoteBranch(task, in.Project)))
+		writeIssueLocalCommit(&sb, in)
 		writeIssueFacts(&sb, in)
 		writeIssueSummary(&sb, in)
 		writeIssueAcceptance(&sb, in, true)
@@ -633,6 +678,12 @@ func workingPhaseKey(s fleet.Status) string {
 func writeIssuePR(sb *strings.Builder, in issueSyncInput) {
 	if in.Task.PRURL != "" {
 		fmt.Fprintf(sb, "- %s\n", in.t("fleet_issue_line_pr", "url", in.Task.PRURL))
+	}
+}
+
+func writeIssueLocalCommit(sb *strings.Builder, in issueSyncInput) {
+	if in.LocalSHA != "" {
+		fmt.Fprintf(sb, "- %s\n", in.t("fleet_issue_line_commit_subject", "sha", shortSHA(in.LocalSHA), "subject", in.LocalSubject))
 	}
 }
 
@@ -795,8 +846,14 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 	default:
 		return nil, nil
 	}
+	if in.RemoteError != nil {
+		if _, told := s.landedRecord(ctx, task.ID); told {
+			// What the issue says came from a check that worked; leave it.
+			return nil, in.RemoteError
+		}
+	}
 
-	needIssue := in.Stage == issueStageMerged || in.Stage == issueStageEvidenceComplete || in.Stage == issueStageLocalMerged || in.Stage == issueStageReview ||
+	needIssue := in.Stage == issueStageMerged || in.Stage == issueStagePushed || in.Stage == issueStageEvidenceComplete || in.Stage == issueStageLocalMerged || in.Stage == issueStageReview ||
 		in.Stage == issueStagePRReady || in.Stage == issueStageUnconfirmed || in.Stage == issueStagePRClosed || in.Stage == issueStageReport
 	if needIssue {
 		if issue, err := s.Host.Fetch(ctx, project.RepoPath, task.Source.IssueNumber); err == nil {
@@ -813,7 +870,7 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 		}
 		in.Issue = issue
 	}
-	if in.Stage == issueStageMerged || in.Stage == issueStageEvidenceComplete {
+	if in.Stage == issueStageMerged || in.Stage == issueStagePushed || in.Stage == issueStageEvidenceComplete {
 		in.Siblings = s.siblings(ctx, task)
 		if s.Acceptance != nil {
 			state, err := s.Acceptance(ctx, task.ID)
@@ -857,7 +914,7 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 	}
 
 	d := closeDecision{}
-	if in.Stage == issueStageMerged || in.Stage == issueStageEvidenceComplete || in.Stage == issueStageLocalMerged || in.Stage == issueStageUnconfirmed || in.Stage == issueStagePRClosed || in.Stage == issueStageReport {
+	if in.Stage == issueStageMerged || in.Stage == issueStagePushed || in.Stage == issueStageEvidenceComplete || in.Stage == issueStageLocalMerged || in.Stage == issueStageUnconfirmed || in.Stage == issueStagePRClosed || in.Stage == issueStageReport {
 		d = decideClose(in)
 	} else if in.Issue != nil && strings.EqualFold(strings.TrimSpace(in.Issue.State), "closed") {
 		d = closeDecision{AlreadyClosed: true}
@@ -871,7 +928,7 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 	}
 	body := renderIssueComment(in, d)
 	sum := sha256.Sum256([]byte(body))
-	res := &IssueSyncResult{TaskID: task.ID, Issue: task.Source.IssueNumber, Stage: in.Stage, CommentHash: hex.EncodeToString(sum[:8]), KeptOpen: d.Reason, status: in.Task.Status}
+	res := &IssueSyncResult{TaskID: task.ID, Issue: task.Source.IssueNumber, Stage: in.Stage, CommentHash: hex.EncodeToString(sum[:8]), KeptOpen: d.Reason, status: in.Task.Status, commit: in.LocalSHA}
 
 	if err := s.Host.UpsertComment(ctx, project.RepoPath, task.Source.IssueNumber, fleetIssueMarker(task.ID), body); err != nil {
 		return res, fmt.Errorf("update issue #%d comment: %w", task.Source.IssueNumber, err)
@@ -885,7 +942,7 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 	}
 	res.Settled = settledStage(in, d)
 	res.inconclusive = (needIssue && in.Issue == nil) || (task.PRNumber > 0 && in.Stage == issueStageUnconfirmed)
-	return res, nil
+	return res, in.RemoteError
 }
 
 // issueCriteriaCovered checks the live issue for criteria added or edited
@@ -911,14 +968,16 @@ func issueCriteriaCovered(state acceptState, issue *ghissue.IssueContext) bool {
 }
 
 // settledStage reports whether later re-checks can add nothing: the change
-// has landed (or is local-only or abandoned) and the issue is closed or
-// closing was not authorized. An unauthorized merged task is revisited only
-// when an operator asks.
+// has landed (or is abandoned, or is local-only and no longer compared with a
+// remote) and the issue is closed or closing was not authorized. An
+// unauthorized merged task is revisited only when an operator asks.
 func settledStage(in issueSyncInput, d closeDecision) bool {
 	switch in.Stage {
-	case issueStageProblem, issueStageLocalMerged, issueStagePRClosed, issueStageCancelled, issueStageReport:
+	case issueStageLocalMerged:
+		return !in.Rechecked
+	case issueStageProblem, issueStagePRClosed, issueStageCancelled, issueStageReport:
 		return true
-	case issueStageMerged, issueStageEvidenceComplete:
+	case issueStageMerged, issueStagePushed, issueStageEvidenceComplete:
 		return in.Task.Status != fleet.StatusReviewReady && (d.Close || d.AlreadyClosed || !in.Authorized)
 	}
 	return false
@@ -927,7 +986,7 @@ func settledStage(in issueSyncInput, d closeDecision) bool {
 // resolveDone works out how a done task landed. A pull request's state is
 // read from the forge rather than trusted from the task's history.
 func (s *FleetIssueSync) resolveDone(ctx context.Context, in *issueSyncInput) {
-	task, project := in.Task, in.Project
+	task := in.Task
 	if task.Shape == fleet.ShapeScout {
 		in.Stage = issueStageReport
 		return
@@ -938,8 +997,7 @@ func (s *FleetIssueSync) resolveDone(ctx context.Context, in *issueSyncInput) {
 			return
 		}
 		if task.TrustMode == fleet.TrustLocalOnly && s.approved(ctx, task.ID) {
-			in.Stage = issueStageLocalMerged
-			in.LocalSHA, in.LocalSubject, _ = s.Host.LocalHead(ctx, project.RepoPath, task.Branch)
+			s.resolveLocal(ctx, in)
 			return
 		}
 		in.Stage = issueStageUnconfirmed
@@ -1083,7 +1141,18 @@ func (s *FleetIssueSync) siblings(ctx context.Context, task fleet.Task) []siblin
 		case fleet.StatusCancelled, fleet.StatusFailed:
 			continue
 		}
-		st := siblingState{Task: other, Landed: other.Status == fleet.StatusDone && other.PRNumber == 0 && strings.HasPrefix(other.StatusReason, fleetEvidenceFinishedPrefix)}
+		landedByPush := false
+		if s.landedLocally(ctx, other) {
+			// Ask the remote: its own last sync may be out of date.
+			project, perr := s.Store.GetProject(ctx, other.ProjectID)
+			if perr == nil && project.Remote != "" {
+				if sha, _, cerr := s.taskCommit(ctx, other, project); cerr == nil {
+					pushed, rerr := s.Host.RemoteContains(ctx, project.RepoPath, project.Remote, issueTargetBranch(other, project), sha)
+					landedByPush = rerr == nil && pushed
+				}
+			}
+		}
+		st := siblingState{Task: other, Landed: landedByPush || other.Status == fleet.StatusDone && other.PRNumber == 0 && strings.HasPrefix(other.StatusReason, fleetEvidenceFinishedPrefix)}
 		if other.Status == fleet.StatusDone && other.PRNumber > 0 {
 			if project, perr := s.Store.GetProject(ctx, other.ProjectID); perr == nil {
 				if pr, perr := s.Host.PullRequest(ctx, project.RepoPath, other.PRNumber); perr == nil && pr.Merged() && pr.BaseBranch != "" && pr.BaseBranch == issueTargetBranch(other, project) {
