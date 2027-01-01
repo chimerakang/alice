@@ -1515,5 +1515,20 @@
       "instruction_files": "變更了會影響 AI 行為的指示檔：{{files}}",
       "refused_reads": "審查 AI 要求讀取但被拒絕的檔案：{{files}}"
     }
+  },
+  "auth": {
+    "title": "請登入後繼續",
+    "username": "帳號",
+    "password": "密碼",
+    "sign_in": "登入",
+    "signing_in": "登入中…",
+    "sign_out": "登出",
+    "checking": "正在確認登入狀態…",
+    "not_enabled": "尚未啟用登入：任何能連到這個 dashboard 的人都可以讀取資料。設定帳號的方式見 docs/DASHBOARD_LOGIN.md。",
+    "misconfigured": "登入設定有誤，dashboard 已停用。原因請看 Alice 的日誌。",
+    "error_credentials": "帳號或密碼錯誤。",
+    "error_locked": "登入失敗次數過多，請約 {{minutes}} 分鐘後再試。",
+    "error_origin": "因跨來源請求被拒絕。請確認代理有傳遞 Host 標頭，或設定 allowed_origins。",
+    "error_other": "無法登入，請確認 Alice 正在執行。"
   }
 }

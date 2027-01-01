@@ -18,7 +18,7 @@ import (
 //	POST /api/fleet/tasks/{id}/auto-delivery/reset   send a stopped delivery round again
 //	POST /api/fleet/batches/{id}/auto-delivery       take one step for every task of a milestone batch
 //	PUT  /api/fleet/projects/{id}/auto-delivery      opt a project in or out
-func (wi *WebInterface) registerFleetAutoDeliveryRoutes(mux *http.ServeMux) {
+func (wi *WebInterface) registerFleetAutoDeliveryRoutes(mux routeMux) {
 	mux.HandleFunc("GET /api/fleet/tasks/{id}/auto-delivery", wi.fleetHandler(false, wi.fleetAutoDeliveryGet))
 	mux.HandleFunc("POST /api/fleet/tasks/{id}/auto-delivery/{op}", wi.fleetHandlerWithin(true, fleetIssueSyncTimeout*3, wi.fleetAutoDeliveryOp))
 	mux.HandleFunc("POST /api/fleet/batches/{id}/auto-delivery", wi.fleetHandlerWithin(true, fleetIssueSyncTimeout*10, wi.fleetAutoDeliveryBatch))

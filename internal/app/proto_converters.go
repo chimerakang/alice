@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gorilla/websocket"
+
 	alicev1 "claude-tg-agent/gen/go/alice/v1"
 	"claude-tg-agent/internal/app/security"
 
@@ -1656,7 +1658,15 @@ func (wi *WebInterface) handleWebSocket(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "WebSocket not initialized", http.StatusServiceUnavailable)
 		return
 	}
-	globalWebSocketHub.HandleWebSocket(w, r)
+	var onConnect []func(*websocket.Conn, <-chan struct{})
+	if p, ok := webPrincipalFrom(r.Context()); ok && p.session != nil {
+		auth := wi.auth
+		onConnect = append(onConnect, func(conn *websocket.Conn, closed <-chan struct{}) {
+			// A socket outlives the check at the upgrade: drop it with its session.
+			go auth.watch(p.session, closed, func() { closeForEndedSession(conn) })
+		})
+	}
+	globalWebSocketHub.HandleWebSocket(w, r, onConnect...)
 }
 
 // handleWebSocketStats 獲取 WebSocket 統計資訊

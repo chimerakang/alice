@@ -60,7 +60,9 @@ type Config struct {
 	// on the network should. Set it to "0.0.0.0" to listen on every interface.
 	WebBindAddress string `json:"web_bind_address"`
 	WebStaticDir   string `json:"web_static_dir"`
-	WebAPIToken    string `json:"web_api_token"` // Bearer token for control endpoints
+	WebAPIToken    string `json:"web_api_token"` // Bearer token for control endpoints and scripts
+	// WebAuth is the dashboard's login. Without an account there is none.
+	WebAuth WebAuthConfig `json:"web_auth"`
 
 	// Transparency Settings
 	EnableDecisionLogging bool   `json:"enable_decision_logging"`
@@ -158,6 +160,7 @@ func LoadConfig() (*Config, error) {
 		WebPort:                     "8080",
 		WebBindAddress:              "127.0.0.1",
 		WebStaticDir:                "./static",
+		WebAuth:                     defaultWebAuthConfig(),
 		EnableDecisionLogging:       true,
 		DecisionLogLevel:            "detailed",
 		EnablePerformanceMonitoring: true,              // Enabled by default
@@ -279,6 +282,7 @@ func LoadConfig() (*Config, error) {
 	if v := os.Getenv("WEB_API_TOKEN"); v != "" {
 		config.WebAPIToken = v
 	}
+	config.WebAuth.applyEnv()
 
 	// Transparency Environment Variables
 	if v := os.Getenv("ENABLE_DECISION_LOGGING"); v == "false" {
@@ -412,6 +416,14 @@ func Main() {
 	if len(os.Args) > 1 && os.Args[1] == "export-hermes-history" {
 		if err := exportHermesHistory(os.Args[2:], os.Stdout); err != nil {
 			log.Fatalf("export hermes history: %v", err)
+		}
+		return
+	}
+
+	if len(os.Args) > 1 && os.Args[1] == hashPasswordUsage {
+		if err := hashPasswordCommand(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
 		}
 		return
 	}
@@ -718,11 +730,26 @@ func Main() {
 		}
 	}
 
+	// The account is read; do not hand it on to child processes.
+	scrubWebAuthEnv()
+
 	// Start web interface if enabled
 	var webInterface *WebInterface
 	var webErrCh <-chan error
 	if config.EnableWebInterface {
 		webInterface = NewWebInterface(tgBot, config.WebBindAddress, config.WebPort, config.WebStaticDir, config.WebAPIToken)
+		switch err := webInterface.SetAuth(config.WebAuth); {
+		case err != nil:
+			log.Printf("❌ Web interface refused: wrong dashboard login settings: %v", err)
+			log.Printf("   Only /api/health/live is served until this is fixed and Alice restarted")
+		case webInterface.auth == nil:
+			log.Printf("⚠️  Dashboard login is NOT enabled: anyone who can reach the web port can read it (see docs/DASHBOARD_LOGIN.md)")
+		default:
+			log.Printf("   Dashboard login: enabled")
+			if config.WebAPIToken == "" {
+				log.Printf("⚠️  web_api_token is not set: hooks, alice-mcp and Prometheus will be refused")
+			}
+		}
 		errCh := make(chan error, 1)
 		webErrCh = errCh
 		go func() {

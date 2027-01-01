@@ -2,6 +2,8 @@
 
 > 讓 Alice AI Agent 攔截所有 Claude Code 互動（Terminal/VSCode/Telegram）
 
+> 啟用 [Dashboard 登入](DASHBOARD_LOGIN.md) 後，hook 請求需要 API token：設定 `ALICE_API_TOKEN` 或放在 `~/.config/alice/api-token`。
+
 ## 📋 概述
 
 Claude Code Hooks 功能讓 Alice 能夠統一追蹤來自不同環境的 Claude AI 開發活動：

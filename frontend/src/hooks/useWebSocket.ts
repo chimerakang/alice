@@ -8,6 +8,8 @@ interface UseWebSocketOptions {
    * replays the fleet events missed since, so nothing is lost across a drop.
    */
   getFleetAfterId?: () => number;
+  /** Called when the connection ends by anything but leaving the page. */
+  onClose?: () => void;
   reconnectDelay?: number;
   maxReconnectDelay?: number;
 }
@@ -34,8 +36,13 @@ export function useWebSocket(options: UseWebSocketOptions = {}) {
   onEventRef.current = onEvent;
   const fleetAfterRef = useRef(getFleetAfterId);
   fleetAfterRef.current = getFleetAfterId;
+  const onCloseRef = useRef(options.onClose);
+  onCloseRef.current = options.onClose;
+  // Once the hook is gone nothing may reconnect, e.g. after signing out.
+  const stoppedRef = useRef(false);
 
   const connect = useCallback(() => {
+    if (stoppedRef.current) return;
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const afterId = fleetAfterRef.current?.() ?? 0;
     const url = wsUrl(protocol, window.location.host, afterId);
@@ -61,6 +68,8 @@ export function useWebSocket(options: UseWebSocketOptions = {}) {
     ws.onclose = () => {
       setIsConnected(false);
       wsRef.current = null;
+      if (stoppedRef.current) return;
+      onCloseRef.current?.();
       // Reconnect with exponential backoff
       const delay = Math.min(delayRef.current, maxReconnectDelay);
       delayRef.current = delay * 1.5;
@@ -74,8 +83,10 @@ export function useWebSocket(options: UseWebSocketOptions = {}) {
   }, [reconnectDelay, maxReconnectDelay]);
 
   useEffect(() => {
+    stoppedRef.current = false;
     connect();
     return () => {
+      stoppedRef.current = true;
       wsRef.current?.close();
     };
   }, [connect]);

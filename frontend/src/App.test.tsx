@@ -18,6 +18,18 @@ vi.mock("react-router-dom", () => ({
     children: ReactNode;
   }) => <a href={to}>{children}</a>,
   useNavigate: () => () => {},
+  Navigate: ({ to }: { to: string }) => <div data-testid={`navigate:${to}`} />,
+}));
+
+const auth = vi.hoisted(() => ({ state: "open" }));
+
+vi.mock("@/stores/authStore", () => ({
+  useAuthStore: (selector: (s: unknown) => unknown) =>
+    selector({ state: auth.state, username: "owner", check: async () => {}, logout: async () => {} }),
+}));
+
+vi.mock("@/pages/Login", () => ({
+  default: () => <div data-testid="login-page" />,
 }));
 
 vi.mock("@/hooks/useWebSocket", () => ({
@@ -138,5 +150,24 @@ describe("App", () => {
     }
     // The count of tasks waiting on the owner sits beside the inbox link.
     expect(html).toMatch(/data-testid="inbox-count"[^>]*>2</);
+  });
+
+  it("says when there is no login, and offers sign out only with one", () => {
+    auth.state = "open";
+    let html = renderToStaticMarkup(<App />);
+    expect(html).toContain('data-testid="login-disabled"');
+    expect(html).not.toContain('data-testid="logout"');
+
+    auth.state = "signedIn";
+    html = renderToStaticMarkup(<App />);
+    expect(html).not.toContain('data-testid="login-disabled"');
+    expect(html).toContain('data-testid="logout"');
+  });
+
+  it("sends a browser without a session to the login page and reads nothing", () => {
+    auth.state = "anonymous";
+    const html = renderToStaticMarkup(<App />);
+    expect(html).toBe('<div data-testid="navigate:/login"></div>');
+    auth.state = "open";
   });
 });

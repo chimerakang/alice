@@ -58,6 +58,7 @@ Hermes planner/executor、plan-execute engine 的執行路徑與 `/hermes`、`/g
 
 ## Roadmap
 
+- Dashboard 登入、哪些路由公開、腳本如何帶 token：讀 [`docs/DASHBOARD_LOGIN.md`](docs/DASHBOARD_LOGIN.md)
 - user-facing 文字、翻譯、模板變數：載入 [`alice-i18n`](.claude/skills/alice-i18n/SKILL.md) 與 [`docs/i18n_guide.md`](docs/i18n_guide.md)
 - 新增或修改 Claude / Codex tool integration：載入 [`alice-add-tool`](.claude/skills/alice-add-tool/SKILL.md)
 - Dynamic Model Routing：讀 [`docs/arch/model-routing.md`](docs/arch/model-routing.md)

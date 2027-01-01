@@ -19,6 +19,10 @@ scrape_configs:
     static_configs:
       - targets: ['alice:8080']
     metrics_path: '/metrics'
+    # With the dashboard login on, /metrics needs web_api_token. Put it in a
+    # file Prometheus can read (not in this repository) and uncomment:
+    # authorization:
+    #   credentials_file: /etc/prometheus/alice_api_token
     scrape_interval: 30s
     scrape_timeout: 10s
     metric_relabel_configs:
@@ -29,7 +33,7 @@ scrape_configs:
   - job_name: 'alice-bot-health'
     static_configs:
       - targets: ['alice:8080']
-    metrics_path: '/api/health'
+    metrics_path: '/api/health/live'
     scrape_interval: 10s
     scrape_timeout: 5s
 

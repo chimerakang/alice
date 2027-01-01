@@ -15,7 +15,7 @@ make mcp-build          # go build -o alice-mcp ./cmd/alice-mcp (git-ignored)
 | Variable | Default | Meaning |
 |---|---|---|
 | `ALICE_URL` | `http://127.0.0.1:8082` | Address of the running Alice bot |
-| `ALICE_API_TOKEN` | – | The bot's `web_api_token`. Used only as a Bearer header on commands. Never a tool argument |
+| `ALICE_API_TOKEN` | – | The bot's `web_api_token`, sent as a Bearer header. Needed for commands, and for queries too once the [dashboard login](DASHBOARD_LOGIN.md) is on. Never a tool argument |
 | `ALICE_MCP_ALLOW_WRITE` | unset | Set to `1` to allow mutating tools. **Default is read-only** |
 | `ALICE_MCP_TIMEOUT` | `100s` | Per-request timeout (project verification uses 11 min) |
 
@@ -40,8 +40,8 @@ Other clients: register the command with the same environment, e.g. `claude mcp 
    - **`fleet_dispatch_task` with a ship task, unless the project's trust mode is `local-only`.** Other modes (`direct-pr`, `no-mistakes`) push a branch and open a pull request when the task finishes, which is an outward write. The server reads the project first and takes the mode from Alice's answer; if the project cannot be read, or has no trust mode, nothing is sent. Scout tasks change nothing and need no confirmation.
 3. **Only allowed actions.** Retry, cancel, reply, discard, approve and merge first read the task and are refused (`action_unavailable`, with Fleet's reason) unless the task's own `actions` list includes them. Alice re-checks on its side, including acceptance gates. When approve or merge is blocked by `items_not_approved`, the refusal lists the open items and points to `fleet_task_acceptance` and `fleet_decide_acceptance_item`. Deciding an item is refused unless the task awaits the owner, the item exists, `approved` has submitted evidence, and `needs_evidence` / `awaiting_external` carry a note.
 4. **No automatic resends.** Commands are sent once. On timeout or connection loss the error says `outcome_unknown`; check `fleet_list_tasks` before dispatching again.
-5. **Token handling.** The token comes from the environment, is sent only on commands, and is removed (`[REDACTED]`) from every output, error and log line. Tools reject unknown arguments, so a `token` argument is refused. Logs go to stderr.
-6. Queries need no token (as in the dashboard). The server only talks to the `ALICE_URL` you configure; keep it on localhost.
+5. **Token handling.** The token comes from the environment, is sent on every request, and is removed (`[REDACTED]`) from every output, error and log line. Tools reject unknown arguments, so a `token` argument is refused. Logs go to stderr.
+6. Queries need no token unless the [dashboard login](DASHBOARD_LOGIN.md) is on. The server only talks to the `ALICE_URL` you configure; keep it on localhost.
 
 ## Tools
 

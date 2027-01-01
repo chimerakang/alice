@@ -33,6 +33,8 @@ services:
       - '--web.enable-lifecycle'
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      # With the dashboard login on, also mount the API token (see monitoring/prometheus.yml):
+      # - ${ALICE_API_TOKEN_FILE:?}:/etc/prometheus/alice_api_token:ro
       - prometheus_data:/prometheus
     ports:
       - "127.0.0.1:9090:9090"

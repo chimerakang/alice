@@ -49,7 +49,8 @@ func (s *Server) doAPI(ctx context.Context, method, path string, body any, comma
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json")
-	if command && s.cfg.Token != "" {
+	// Queries need it too once Alice's dashboard login is on.
+	if s.cfg.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+s.cfg.Token)
 	}
 	resp, err := s.cfg.HTTP.Do(req)

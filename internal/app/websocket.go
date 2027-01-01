@@ -28,6 +28,7 @@ type WebSocketClient struct {
 	Hub      *WebSocketHub
 	Send     chan []byte
 	LastSeen time.Time
+	closed   chan struct{} // closed when the read side ends
 }
 
 // WebSocketHub 管理所有 WebSocket 連接
@@ -159,7 +160,8 @@ func (h *WebSocketHub) GetConnectedClients() int {
 }
 
 // HandleWebSocket 處理 WebSocket 連接請求
-func (h *WebSocketHub) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
+// onConnect, when given, gets the connection and a channel closed when it ends.
+func (h *WebSocketHub) HandleWebSocket(w http.ResponseWriter, r *http.Request, onConnect ...func(*websocket.Conn, <-chan struct{})) {
 	conn, err := h.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		log.Printf("WebSocket upgrade failed: %v", err)
@@ -172,6 +174,7 @@ func (h *WebSocketHub) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		Hub:      h,
 		Send:     make(chan []byte, 256),
 		LastSeen: time.Now(),
+		closed:   make(chan struct{}),
 	}
 
 	client.Hub.register <- client
@@ -179,6 +182,9 @@ func (h *WebSocketHub) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	// 啟動客戶端的讀寫 goroutines
 	go client.writePump()
 	go client.readPump()
+	for _, f := range onConnect {
+		f(conn, client.closed)
+	}
 
 	// A client that reconnects names the last fleet event it saw and is sent
 	// what it missed. Its Send channel is closed when it disconnects, hence
@@ -251,6 +257,7 @@ func (c *WebSocketClient) writePump() {
 // readPump 處理從 WebSocket 連接讀取消息
 func (c *WebSocketClient) readPump() {
 	defer func() {
+		close(c.closed)
 		c.Hub.unregister <- c
 		c.Conn.Close()
 	}()

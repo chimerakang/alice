@@ -789,6 +789,13 @@
     "fleet_issue_pr_lookup_failed": "查詢 PR 失敗：{error}",
     "fleet_issue_pr_no_target": "PR 或任務缺少目標分支資料",
     "fleet_issue_pr_wrong_target": "PR 已合併到 {merged}，任務目標分支為 {target}",
-    "fleet_issue_pr_state_unknown": "PR 狀態未知：{state}"
+    "fleet_issue_pr_state_unknown": "PR 狀態未知：{state}",
+    "web_auth.no_arguments": "hash-password 不接受參數；密碼只能在終端機互動輸入",
+    "web_auth.needs_terminal": "請在終端機中直接執行，密碼不能由管線或檔案輸入",
+    "web_auth.prompt_password": "請輸入 dashboard 密碼（至少 12 個字元，不會顯示）：",
+    "web_auth.prompt_confirm": "請再輸入一次：",
+    "web_auth.password_too_short": "密碼至少需要 12 個字元",
+    "web_auth.password_too_long": "密碼不可超過 72 位元組",
+    "web_auth.password_mismatch": "兩次輸入的密碼不一致"
   }
 }

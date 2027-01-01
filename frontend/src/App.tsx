@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { BrowserRouter, Routes, Route, NavLink, useLocation } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { BrowserRouter, Routes, Route, NavLink, Navigate, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useWebSocket } from "@/hooks/useWebSocket";
 import { useAppStore } from "@/stores/appStore";
@@ -21,6 +21,9 @@ import FleetTask from "@/pages/FleetTask";
 import FleetInbox from "@/pages/FleetInbox";
 import FleetProjects from "@/pages/FleetProjects";
 import { selectInbox } from "@/stores/fleetStore";
+import Login from "@/pages/Login";
+import { useAuthStore } from "@/stores/authStore";
+import { returnPath, watchUnauthorized } from "@/lib/auth";
 import {
   LayoutDashboard,
   Clock,
@@ -38,6 +41,7 @@ import {
   Inbox,
   FolderGit2,
   Menu,
+  LogOut,
 } from "lucide-react";
 
 const navSections = [
@@ -84,8 +88,17 @@ function AppLayout() {
   const waiting = useFleetStore((s) => selectInbox(s.tasks).length);
   // On a phone the sidebar is a drawer, closed until asked for.
   const [menuOpen, setMenuOpen] = useState(false);
+  const auth = useAuthStore((s) => s.state);
+  const username = useAuthStore((s) => s.username);
+  const logout = useAuthStore((s) => s.logout);
+  const checkAuth = useAuthStore((s) => s.check);
 
   useWebSocket({
+    // The server drops the socket when the session ends.
+    onClose: () => {
+      setWsConnected(false);
+      if (auth !== "open") void checkAuth();
+    },
     onEvent: (event) => {
       handleWsEvent(event);
       useFleetStore.getState().handleWsEvent(event);
@@ -167,6 +180,19 @@ function AppLayout() {
         {/* Language Switcher & Connection Status */}
         <div className="space-y-2 p-3 border-t border-gray-800/60">
           <LanguageSwitcher />
+          {auth === "signedIn" && (
+            <button
+              type="button"
+              // A full load, so nothing read while signed in stays in memory.
+              onClick={() => void logout().then(() => window.location.assign("/login"))}
+              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-gray-400 hover:bg-white/5 hover:text-gray-200"
+              data-testid="logout"
+            >
+              <LogOut className="w-4 h-4" />
+              <span className="flex-1 text-left">{t("auth.sign_out")}</span>
+              <span className="truncate text-xs text-gray-600">{username}</span>
+            </button>
+          )}
           <div className="flex items-center gap-2 text-xs px-3 py-2">
             {wsConnected ? (
               <>
@@ -186,6 +212,15 @@ function AppLayout() {
       {/* Main Content */}
       <main className="flex-1 min-w-0 overflow-y-auto">
         <div className="max-w-7xl mx-auto p-4 md:p-6">
+          {auth === "open" && (
+            <p
+              role="status"
+              className="mb-5 rounded-lg border border-warning/40 bg-warning/5 px-4 py-3 text-sm text-warning"
+              data-testid="login-disabled"
+            >
+              {t("auth.not_enabled")}
+            </p>
+          )}
           <FleetTokenBanner />
           <Routes>
             <Route path="/" element={<Dashboard />} />
@@ -220,10 +255,44 @@ function FleetTokenBanner() {
   return pathname.startsWith("/fleet") ? <FleetTokenPrompt className="mb-5" /> : null;
 }
 
+/**
+ * Shows the pages only to someone allowed to read them. Without a session
+ * every address leads to the login page, which remembers where to go back to.
+ */
+function AuthGate() {
+  const { t } = useTranslation();
+  const auth = useAuthStore((s) => s.state);
+  const check = useAuthStore((s) => s.check);
+  const location = useLocation();
+
+  useEffect(() => {
+    const undo = watchUnauthorized(() => void check());
+    void check();
+    return undo;
+  }, [check]);
+
+  if (auth === "checking") return <p className="p-6 text-sm text-gray-500">{t("auth.checking")}</p>;
+  if (auth === "misconfigured") {
+    return (
+      <p role="alert" className="p-6 text-sm text-error">
+        {t("auth.misconfigured")}
+      </p>
+    );
+  }
+  if (auth === "anonymous") {
+    if (location.pathname === "/login") return <Login />;
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search + location.hash }} />;
+  }
+  if (location.pathname === "/login") {
+    return <Navigate to={returnPath(location.state)} replace />;
+  }
+  return <AppLayout />;
+}
+
 export default function App() {
   return (
     <BrowserRouter>
-      <AppLayout />
+      <AuthGate />
     </BrowserRouter>
   );
 }

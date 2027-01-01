@@ -25,13 +25,29 @@ else
   SOURCE_HINT="unknown"
 fi
 
+# With the dashboard login on, Alice wants the API token (web_api_token). It is
+# read from ALICE_API_TOKEN, else from the file ALICE_API_TOKEN_FILE, and given
+# to curl on a descriptor so it never shows in the process list.
+alice_curl() {
+    local token="${ALICE_API_TOKEN:-}"
+    local token_file="${ALICE_API_TOKEN_FILE:-${HOME:-}/.config/alice/api-token}"
+    if [ -z "$token" ] && [ -r "$token_file" ]; then
+        token=$(tr -d '\r\n' < "$token_file")
+    fi
+    if [ -n "$token" ]; then
+        curl -K <(printf 'header = "Authorization: Bearer %s"\n' "$token") "$@"
+    else
+        curl "$@"
+    fi
+}
+
 payload="$(cat)"
 # Inject source hint as an extra field. jq is optional; fall back to raw forward.
 if command -v jq >/dev/null 2>&1; then
   payload="$(printf '%s' "$payload" | jq --arg s "$SOURCE_HINT" '. + {source: $s}')"
 fi
 
-response="$(curl -sf -m "$TIMEOUT_SECONDS" -X POST "$ALICE_ENDPOINT" \
+response="$(alice_curl -sf -m "$TIMEOUT_SECONDS" -X POST "$ALICE_ENDPOINT" \
   -H 'Content-Type: application/json' \
   --data-binary "$payload" 2>/dev/null || true)"
 
