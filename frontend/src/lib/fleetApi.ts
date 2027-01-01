@@ -16,8 +16,11 @@ import type {
   FleetMilestone,
   FleetProject,
   FleetProjectRequest,
+  FleetReviewSettings,
+  FleetReviewSettingsRequest,
   FleetTask,
   FleetTaskAction,
+  FleetTaskReviews,
   FleetAutoDelivery,
   FleetDelivery,
   FleetVerification,
@@ -180,6 +183,12 @@ export const fleetApi = {
     request<FleetProject>("POST", "/api/fleet/projects", req, true),
   updateProject: (id: string, req: FleetProjectRequest) =>
     request<FleetProject>("PUT", `/api/fleet/projects/${enc(id)}`, req, true),
+
+  /** The project's independent AI review (#309). A change sends only the fields it means to set. */
+  getProjectReview: (id: string) => request<FleetReviewSettings>("GET", `/api/fleet/projects/${enc(id)}/review`),
+  setProjectReview: (id: string, change: FleetReviewSettingsRequest) =>
+    request<FleetReviewSettings>("PUT", `/api/fleet/projects/${enc(id)}/review`, change, true),
+  getTaskReviews: (id: string) => request<FleetTaskReviews>("GET", `/api/fleet/tasks/${enc(id)}/reviews`),
 
   listTasks: async (params: { project?: string; status?: string[]; limit?: number } = {}) =>
     (

@@ -473,3 +473,79 @@ export interface FleetAutoDelivery {
   /** How a person takes over, by language. */
   handoff?: Record<string, string>;
 }
+
+/** A project's independent AI review settings (#309). */
+export interface FleetReviewSettings {
+  project_id: string;
+  /** The values in force. */
+  enabled: boolean;
+  max_rounds: number;
+  budget_usd: number;
+  read_paths: string[];
+  defaults: { enabled: boolean; max_rounds: number; budget_usd: number };
+  /** What the project itself sets; null is inherited from the defaults. */
+  overrides: { enabled: boolean | null; max_rounds: number | null; budget_usd: number | null };
+}
+
+/** A partial change: absent fields stay, null returns a limit to the global default. */
+export interface FleetReviewSettingsRequest {
+  enabled?: boolean;
+  max_rounds?: number | null;
+  budget_usd?: number | null;
+}
+
+export interface FleetReviewFinding {
+  id: string;
+  severity: string;
+  file: string;
+  line?: number;
+  reason: string;
+  required_fix: string;
+  evidence: string;
+  requires_human?: boolean;
+}
+
+export interface FleetReviewCheck {
+  item: string;
+  result: string;
+  evidence: string;
+}
+
+/** One review round (#304). */
+export interface FleetReviewRound {
+  id: number;
+  round: number;
+  status: string;
+  base_sha: string;
+  head_sha: string;
+  dirty: boolean;
+  /** The verification round whose result was reviewed. */
+  verify_attempt: number;
+  summary?: string;
+  findings: FleetReviewFinding[] | null;
+  checks: FleetReviewCheck[] | null;
+  error?: string;
+  /** What was done with the round: "passed", "rework_dispatched" or "escalated: <reason>". */
+  outcome?: string;
+  refused_reads?: { tool: string; path: string; outside: boolean }[] | null;
+  instruction_files?: string[] | null;
+  model?: string;
+  cost_usd: number;
+  input_tokens: number;
+  output_tokens: number;
+  started_at: string;
+  finished_at?: string;
+}
+
+/** A task's review, as GET /api/fleet/tasks/{id}/reviews returns it. */
+export interface FleetTaskReviews {
+  task_id: string;
+  enabled: boolean;
+  rounds: FleetReviewRound[];
+  cost_usd: number;
+  max_rounds: number;
+  budget_usd: number;
+  /** The latest round's status, or "none". */
+  result: string;
+  outcome?: string;
+}

@@ -2,9 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import { clsx } from "clsx";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, CheckCircle2, FolderGit2, Plus, XCircle } from "lucide-react";
+import { fleetButton as button, fleetInput as input } from "@/components/fleet/fleetStyles";
+import FleetReviewSettingsPanel from "@/components/fleet/FleetReviewSettingsPanel";
+import TokenForm from "@/components/fleet/FleetTokenForm";
 import FleetToolsPanel from "@/components/fleet/FleetToolsPanel";
 import FleetUnavailable from "@/components/fleet/FleetUnavailable";
-import { FleetApiError, fleetApi, getApiToken, setApiToken } from "@/lib/fleetApi";
+import { FleetApiError, fleetApi } from "@/lib/fleetApi";
 import { formatDuration } from "@/lib/fleet";
 import { projectDraft, projectRequest, type ProjectDraft } from "@/lib/fleetForms";
 import { useFleet } from "@/hooks/useFleet";
@@ -13,32 +16,6 @@ import { useLanguageStore } from "@/stores/languageStore";
 import type { FleetProject, FleetTrustMode, FleetVerification, FleetWorktree } from "@/types/fleet";
 
 const TRUST_MODES: FleetTrustMode[] = ["local-only", "direct-pr", "no-mistakes"];
-
-const input =
-  "w-full rounded-md border border-gray-700 bg-black/40 px-2 py-1.5 text-sm text-gray-100 placeholder:text-gray-600 focus:border-primary/50 focus:outline-none";
-const button =
-  "rounded-md border border-primary/30 bg-primary/15 px-3 py-1.5 text-sm text-primary hover:bg-primary/25 disabled:opacity-50";
-
-function TokenForm({ onSaved }: { onSaved: () => void }) {
-  const { t } = useTranslation();
-  const [token, setToken] = useState(getApiToken());
-  return (
-    <form
-      className="flex flex-wrap items-center gap-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        setApiToken(token.trim());
-        onSaved();
-      }}
-    >
-      <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder={t("fleet.token.placeholder")} className={clsx(input, "flex-1 min-w-[12rem]")} />
-      <button type="submit" className={button}>
-        {t("fleet.token.save")}
-      </button>
-      <p className="w-full text-xs text-gray-500">{t("fleet.token.hint")}</p>
-    </form>
-  );
-}
 
 function ProjectPanel({ project }: { project: FleetProject }) {
   const { t } = useTranslation();
@@ -54,6 +31,14 @@ function ProjectPanel({ project }: { project: FleetProject }) {
 
   const saved = JSON.stringify(projectDraft(project));
   const dirty = JSON.stringify(draft) !== saved;
+  // The form follows the saved values when those change. A change elsewhere in
+  // the project, such as its AI review, leaves what is being typed alone.
+  const [base, setBase] = useState(saved);
+  if (base !== saved) {
+    setBase(saved);
+    setDraft(projectDraft(project));
+    setResults(null);
+  }
 
   useEffect(() => {
     let stale = false;
@@ -230,7 +215,9 @@ function ProjectPanel({ project }: { project: FleetProject }) {
         {message && <span className={clsx("text-xs break-words", message.ok ? "text-success" : "text-error")}>{message.text}</span>}
       </div>
       {needToken && <TokenForm onSaved={() => { setNeedToken(false); setMessage(null); }} />}
+      <FleetReviewSettingsPanel projectId={project.id} stamp={project.updated_at ?? ""} unverified={unverified} />
       <FleetToolsPanel
+        key={project.updated_at}
         load={loadTools}
         recheck={() => fleetApi.recheckProjectTools(project.id)}
       />
@@ -347,7 +334,7 @@ export default function FleetProjects() {
 
       {projects.length === 0 && <p className="text-sm text-gray-500">{t("fleet.projects.empty")}</p>}
       {projects.map((project) => (
-        <ProjectPanel key={`${project.id}:${project.updated_at}`} project={project} />
+        <ProjectPanel key={project.id} project={project} />
       ))}
     </div>
   );

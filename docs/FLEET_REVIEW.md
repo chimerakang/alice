@@ -226,6 +226,10 @@ go test ./internal/app -run TestFleetReviewScopeWithRealCLI -v
 
 ## 查看
 
+- Dashboard（#310）：
+  - 「艦隊 → 專案管理」每張專案卡可開關審查、設定輪數與預算上限，或還原全域預設。讀不到設定時顯示「狀態未知」。
+  - 交付任務的詳情頁顯示審查結果、已用輪數與費用，可逐輪展開問題與驗收證據。人工核准狀態另外顯示。
+  - 程式碼：`FleetReviewSettingsPanel.tsx`、`FleetReviewPanel.tsx`（`frontend/src/components/fleet/`）與 `frontend/src/lib/fleetReview.ts`。
 - `GET /api/fleet/tasks/{id}/reviews` 回傳以下內容：
   - 是否啟用、每輪的狀態、判定、findings、checks、錯誤、後續處理（outcome）、花費與 token、base/head/tree、是否含未提交變更。
   - 總花費，以及該專案目前生效的輪數上限、預算與可讀目錄。
