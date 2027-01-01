@@ -74,6 +74,10 @@ func TestStdioSmoke(t *testing.T) {
 	if h.fake.calls("POST") != 0 {
 		t.Error("smoke test dispatched work")
 	}
+	// Stop the child so its stderr copy has finished before it is read.
+	_ = stdin.Close()
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
 	if strings.Contains(stderr.String(), testToken) {
 		t.Error("token on stderr")
 	}

@@ -37,7 +37,12 @@ type tool struct {
 	// Action, when set, is the task action the call performs. The task must
 	// allow it now, as its own "actions" list says, or the call is refused.
 	Action string
-	Build  func(s *Server, args map[string]any) (request, error)
+	// Precheck may refuse a call after reading Fleet's current state; it
+	// returns nil to go ahead. Nothing has been sent when it refuses.
+	Precheck func(ctx context.Context, s *Server, args map[string]any) map[string]any
+	// Pick narrows a read's reply to the part of it this tool is about.
+	Pick  func(body any) any
+	Build func(s *Server, args map[string]any) (request, error)
 }
 
 func (t *tool) schema() map[string]any {
@@ -218,13 +223,22 @@ func (s *Server) call(ctx context.Context, t *tool, raw json.RawMessage) map[str
 			return refusal
 		}
 	}
+	if t.Precheck != nil {
+		if refusal := t.Precheck(ctx, s, args); refusal != nil {
+			return refusal
+		}
+	}
 	s.logf("tool=%s %s %s", t.Name, req.Method, req.Path)
 	res, aerr := s.doAPI(ctx, req.Method, req.Path, req.Body, t.Write, req.Timeout)
 	if aerr != nil {
 		s.logf("tool=%s failed code=%s", t.Name, aerr.Code)
 		return s.failure(aerr.Code, aerr.Message, aerr.Extra)
 	}
-	return s.toolResult(map[string]any{"ok": true, "data": res.Body}, false)
+	data := res.Body
+	if t.Pick != nil {
+		data = t.Pick(data)
+	}
+	return s.toolResult(map[string]any{"ok": true, "data": data}, false)
 }
 
 // checkAction refuses an action the task does not allow now, with the
@@ -249,11 +263,34 @@ func (s *Server) checkAction(ctx context.Context, t *tool, args map[string]any) 
 				extra["blocked"] = m
 				if r, ok := m["reason"].(string); ok && r != "" {
 					msg += " " + r
+					if r == reasonItemsOpen {
+						msg += openItemsHint(m["items"])
+					}
 				}
 			}
 		}
 	}
 	return s.failure("action_unavailable", msg, extra)
+}
+
+// reasonItemsOpen is the reason code Fleet gives while acceptance items
+// still wait for the owner's decision.
+const reasonItemsOpen = "items_not_approved"
+
+func openItemsHint(items any) string {
+	var ids []string
+	if l, ok := items.([]any); ok {
+		for _, e := range l {
+			if id, ok := e.(string); ok {
+				ids = append(ids, id)
+			}
+		}
+	}
+	hint := " Acceptance items still open"
+	if len(ids) > 0 {
+		hint += ": " + strings.Join(ids, ", ")
+	}
+	return hint + ". Review them with fleet_task_acceptance, then decide each one with fleet_decide_acceptance_item (the owner must confirm; use fleet_request_evidence for items that need more work)."
 }
 
 func get(path string, q url.Values) request {
@@ -364,6 +401,15 @@ func buildTools() []tool {
 				return get("/api/fleet/projects/"+seg(str(a, "project_id"))+"/issues", nil), nil
 			}},
 
+		{Name: "fleet_task_acceptance", Title: "Task acceptance items", Desc: "A task's acceptance items and their state: what the agent reported (report, evidence, blocker), the owner's decision so far (pending, approved, needs_evidence, awaiting_external), history, and the gate that says whether approval or merge is allowed and which items are open. Read this before deciding items.", Props: []prop{taskID()},
+			Pick: func(body any) any {
+				m, _ := body.(map[string]any)
+				return map[string]any{"acceptance": m["acceptance"], "acceptance_items": m["acceptance_items"]}
+			},
+			Build: func(_ *Server, a map[string]any) (request, error) {
+				return get("/api/fleet/tasks/"+seg(str(a, "task_id"))+"/delivery", nil), nil
+			}},
+
 		// ── writes ──
 		{Name: "fleet_register_project", Title: "Register project", Write: true, NeedsConfirm: always,
 			Desc: "Register a git repository as a Fleet project. Trust mode and budgets govern what its agents may do, so confirm with the user.",
@@ -404,7 +450,8 @@ func buildTools() []tool {
 			}},
 		{Name: "fleet_dispatch_task", Title: "Dispatch task", Write: true,
 			NeedsConfirm: func(a map[string]any) bool { return flag(a, "create_issue") || flag(a, "confirm_repeat") },
-			Desc:         "Start a task from a goal (e.g. write a planning document) or from an existing GitHub issue number. Give one of goal or issue. Never retried automatically: a timeout leaves the outcome unknown, so check fleet_list_tasks before dispatching again. create_issue (writes a GitHub issue) and confirm_repeat (re-dispatch an issue whose last run delivered nothing) need confirm=true.",
+			Desc:         "Start a task from a goal (e.g. write a planning document) or from an existing GitHub issue number. Give one of goal or issue. Never retried automatically: a timeout leaves the outcome unknown, so check fleet_list_tasks before dispatching again. Confirmation rule: a ship dispatch needs confirm=true unless the project's trust_mode (read from Fleet first; refused if unreadable) is local-only, because other modes push a branch and open a pull request when the task finishes. Scout dispatches change nothing and need no confirmation. create_issue (writes a GitHub issue) and confirm_repeat (re-dispatch an issue whose last run delivered nothing) always need confirm=true.",
+			Precheck:     precheckDispatch,
 			Props: []prop{projectID(),
 				{Name: "goal", Type: "string", Desc: "What to do. Leave empty when dispatching from an issue."},
 				{Name: "issue", Type: "integer", Desc: "GitHub issue number to dispatch from."},
@@ -469,6 +516,35 @@ func buildTools() []tool {
 			Build: func(_ *Server, a map[string]any) (request, error) {
 				return request{Method: "POST", Path: "/api/fleet/tasks/" + seg(str(a, "task_id")) + "/cancel", Body: map[string]any{"reason": str(a, "reason")}}, nil
 			}},
+		{Name: "fleet_decide_acceptance_item", Title: "Decide acceptance item", Write: true, NeedsConfirm: always,
+			Desc: "Record the owner's decision on one acceptance item of a task that awaits review. This is the owner's decision: call it only after the user has seen the evidence, with confirm=true. approved needs submitted evidence on the item; needs_evidence and awaiting_external need a note. Refused unless the task is awaiting the owner.",
+			Props: []prop{taskID(),
+				{Name: "item_id", Type: "string", Desc: "Item id, from fleet_task_acceptance.", Required: true},
+				{Name: "decision", Type: "string", Desc: "The decision.", Required: true, Enum: []string{"approved", "needs_evidence", "awaiting_external", "pending"}},
+				{Name: "note", Type: "string", Desc: "Required for needs_evidence and awaiting_external: what is missing."}},
+			Precheck: precheckDecide,
+			Build: func(_ *Server, a map[string]any) (request, error) {
+				body := map[string]any{"item_id": str(a, "item_id"), "decision": str(a, "decision"), "note": str(a, "note")}
+				return request{Method: "POST", Path: "/api/fleet/tasks/" + seg(str(a, "task_id")) + "/acceptance/decide", Body: body}, nil
+			}},
+		{Name: "fleet_request_evidence", Title: "Request more evidence", Write: true,
+			Desc:  "Send the items marked needs_evidence back to the task's agent, which continues the same task (this runs the agent again and costs money). Refused unless the task allows reply now and at least one item is marked needs_evidence.",
+			Props: []prop{taskID()}, Action: "reply", Precheck: precheckRequestEvidence,
+			Build: func(_ *Server, a map[string]any) (request, error) {
+				return request{Method: "POST", Path: "/api/fleet/tasks/" + seg(str(a, "task_id")) + "/acceptance/request-evidence", Body: map[string]any{}}, nil
+			}},
+		{Name: "fleet_reply_task", Title: "Reply to task", Write: true, Action: "reply",
+			Desc:  "Send the task's agent a message, which continues the task (runs the agent again and costs money). Refused unless the task allows reply now.",
+			Props: []prop{taskID(), {Name: "text", Type: "string", Desc: "The message.", Required: true}},
+			Build: func(_ *Server, a map[string]any) (request, error) {
+				return request{Method: "POST", Path: "/api/fleet/tasks/" + seg(str(a, "task_id")) + "/reply", Body: map[string]any{"text": str(a, "text")}}, nil
+			}},
+		{Name: "fleet_discard_task", Title: "Discard task", Write: true, NeedsConfirm: always, Action: "discard",
+			Desc:  "Discard a task and clean up its work, only if the task allows discard now. This is the owner's decision and the work is lost: needs confirm=true.",
+			Props: []prop{taskID()},
+			Build: func(_ *Server, a map[string]any) (request, error) {
+				return request{Method: "POST", Path: "/api/fleet/tasks/" + seg(str(a, "task_id")) + "/discard"}, nil
+			}},
 		{Name: "fleet_approve_task", Title: "Approve task", Write: true, NeedsConfirm: always, Action: "approve",
 			Desc:  "Approve a review-ready task, only if it allows approve now (acceptance gates included). This is the owner's decision: call it only after the user has reviewed the diff and verification results, with confirm=true.",
 			Props: []prop{taskID()},
@@ -482,4 +558,96 @@ func buildTools() []tool {
 				return request{Method: "POST", Path: "/api/fleet/tasks/" + seg(str(a, "task_id")) + "/merge"}, nil
 			}},
 	}
+}
+
+// readObject fetches a query and returns it as an object, or a refusal.
+func (s *Server) readObject(ctx context.Context, path string) (map[string]any, map[string]any) {
+	res, aerr := s.doAPI(ctx, "GET", path, nil, false, s.cfg.Timeout)
+	if aerr != nil {
+		return nil, s.failure(aerr.Code, aerr.Message, aerr.Extra)
+	}
+	m, ok := res.Body.(map[string]any)
+	if !ok {
+		return nil, s.failure("bad_response", "Alice answered with something unexpected for "+path, nil)
+	}
+	return m, nil
+}
+
+// trustLocalOnly is the one trust mode that keeps work on a local branch.
+const trustLocalOnly = "local-only"
+
+func precheckDispatch(ctx context.Context, s *Server, a map[string]any) map[string]any {
+	if str(a, "shape") == "scout" {
+		return nil // a scout changes nothing
+	}
+	project, refusal := s.readObject(ctx, "/api/fleet/projects/"+seg(str(a, "project_id")))
+	if refusal != nil {
+		refusal["structuredContent"].(map[string]any)["error"] = "the project could not be read, so nothing was dispatched: " + fmt.Sprint(refusal["structuredContent"].(map[string]any)["error"])
+		return refusal
+	}
+	mode, _ := project["trust_mode"].(string)
+	if mode == "" {
+		return s.failure("project_unreadable", "the project's trust mode is missing from Alice's answer, so nothing was dispatched.", nil)
+	}
+	if mode != trustLocalOnly && !flag(a, "confirm") {
+		return s.failure("confirmation_required", fmt.Sprintf("the project's trust mode is %q: when this ship task finishes it pushes a branch and opens a pull request. Ask the user, then call again with confirm=true (or use shape=scout).", mode), map[string]any{"trust_mode": mode})
+	}
+	return nil
+}
+
+func precheckDecide(ctx context.Context, s *Server, a map[string]any) map[string]any {
+	id := seg(str(a, "task_id"))
+	task, refusal := s.readObject(ctx, "/api/fleet/tasks/"+id)
+	if refusal != nil {
+		return refusal
+	}
+	delivery, refusal := s.readObject(ctx, "/api/fleet/tasks/"+id+"/delivery")
+	if refusal != nil {
+		return refusal
+	}
+	status, _ := task["status"].(string)
+	done := status == "done" && task["trust_mode"] == "direct-pr"
+	if status != "review_ready" && status != "needs_decision" && !done {
+		return s.failure("action_unavailable", fmt.Sprintf("the task is %s; items can be decided only while it awaits the owner (review_ready or needs_decision).", status), map[string]any{"status": status})
+	}
+	items, _ := delivery["acceptance_items"].([]any)
+	if len(items) == 0 {
+		return s.failure("action_unavailable", "the task has no acceptance items on record.", nil)
+	}
+	want := strings.ToLower(str(a, "item_id"))
+	var item map[string]any
+	var ids []string
+	for _, e := range items {
+		if m, ok := e.(map[string]any); ok {
+			ids = append(ids, fmt.Sprint(m["id"]))
+			if fmt.Sprint(m["id"]) == want {
+				item = m
+			}
+		}
+	}
+	if item == nil {
+		return s.failure("invalid_arguments", fmt.Sprintf("unknown item %q (items: %s).", want, strings.Join(ids, ", ")), nil)
+	}
+	decision := str(a, "decision")
+	if decision == "approved" && item["report"] != "evidence_submitted" {
+		return s.failure("action_unavailable", fmt.Sprintf("item %s has no submitted evidence to approve (report: %v). Use needs_evidence with a note, or awaiting_external.", want, item["report"]), map[string]any{"report": item["report"]})
+	}
+	if (decision == "needs_evidence" || decision == "awaiting_external") && str(a, "note") == "" {
+		return s.failure("invalid_arguments", "a note is required: say what is missing.", nil)
+	}
+	return nil
+}
+
+func precheckRequestEvidence(ctx context.Context, s *Server, a map[string]any) map[string]any {
+	delivery, refusal := s.readObject(ctx, "/api/fleet/tasks/"+seg(str(a, "task_id"))+"/delivery")
+	if refusal != nil {
+		return refusal
+	}
+	items, _ := delivery["acceptance_items"].([]any)
+	for _, e := range items {
+		if m, ok := e.(map[string]any); ok && m["decision"] == "needs_evidence" {
+			return nil
+		}
+	}
+	return s.failure("action_unavailable", "no acceptance item is marked needs_evidence; decide the items first with fleet_decide_acceptance_item.", nil)
 }

@@ -21,6 +21,8 @@ type fakeFleet struct {
 	mu       sync.Mutex
 	requests []string
 	tasks    map[string]map[string]any
+	projects map[string]map[string]any
+	delivery map[string]map[string]any
 	delay    time.Duration
 	failPost int // status to answer POSTs with, when set
 }
@@ -41,7 +43,7 @@ func (f *fakeFleet) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.requests = append(f.requests, r.Method+" "+r.URL.RequestURI())
 	f.mu.Unlock()
-	if f.delay > 0 {
+	if f.delay > 0 && r.Method == http.MethodPost {
 		time.Sleep(f.delay)
 	}
 	reply := func(status int, body any) {
@@ -61,6 +63,21 @@ func (f *fakeFleet) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/api/fleet/projects" && r.Method == "GET":
 		reply(200, map[string]any{"projects": []any{map[string]any{"id": "p1", "name": "puffer"}}})
+	case strings.HasPrefix(r.URL.Path, "/api/fleet/projects/") && r.Method == "GET":
+		p, ok := f.projects[strings.TrimPrefix(r.URL.Path, "/api/fleet/projects/")]
+		if !ok {
+			reply(404, map[string]any{"error": "project not found", "code": "not_found"})
+			return
+		}
+		reply(200, p)
+	case strings.HasSuffix(r.URL.Path, "/delivery") && r.Method == "GET":
+		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/fleet/tasks/"), "/delivery")
+		d, ok := f.delivery[id]
+		if !ok {
+			reply(404, map[string]any{"error": "task not found", "code": "not_found"})
+			return
+		}
+		reply(200, d)
 	case r.URL.Path == "/api/fleet/costs":
 		reply(200, map[string]any{"period": map[string]any{"cost_usd": 1.5}})
 	case r.URL.Path == "/api/fleet/tasks" && r.Method == "POST":
@@ -95,9 +112,24 @@ type harness struct {
 func newHarness(t *testing.T, mutate func(*Config, *fakeFleet)) *harness {
 	fake := &fakeFleet{tasks: map[string]map[string]any{
 		"t-review": {"id": "t-review", "status": "review_ready", "actions": []any{"approve", "merge"}},
+		"t-ready":  {"id": "t-ready", "status": "review_ready", "actions": []any{"approve", "merge"}},
 		"t-run":    {"id": "t-run", "status": "running", "actions": []any{"cancel"}, "blocked_actions": []any{map[string]any{"action": "approve", "reason": "the task is still running"}}},
 		"t-failed": {"id": "t-failed", "status": "failed", "actions": []any{"retry"}},
 	}}
+	fake.projects = map[string]map[string]any{
+		"p1": {"id": "p1", "name": "puffer", "trust_mode": "local-only"},
+		"p2": {"id": "p2", "name": "pushy", "trust_mode": "direct-pr"},
+		"p3": {"id": "p3", "name": "odd"},
+	}
+	items := func(report, decision string) map[string]any {
+		return map[string]any{"acceptance": map[string]any{"gate_ok": false}, "acceptance_items": []any{
+			map[string]any{"id": "item-1", "report": report, "decision": decision},
+			map[string]any{"id": "item-2", "report": "not_reported", "decision": "pending"}}}
+	}
+	fake.delivery = map[string]map[string]any{"t-review": items("evidence_submitted", "pending"), "t-run": items("evidence_submitted", "pending"), "t-failed": items("evidence_submitted", "needs_evidence")}
+	fake.tasks["t-review"]["actions"] = []any{"approve", "merge", "reply", "discard"}
+	fake.tasks["t-review"]["blocked_actions"] = []any{map[string]any{"action": "approve", "reason": "items_not_approved", "items": []any{"item-1", "item-2"}}}
+	fake.tasks["t-failed"]["actions"] = []any{"retry", "reply", "discard"}
 	ts := httptest.NewServer(fake)
 	t.Cleanup(ts.Close)
 	logs := &bytes.Buffer{}
@@ -185,7 +217,7 @@ func TestReadOnlyRefusesWritesWithoutCalling(t *testing.T) {
 	for tool, args := range map[string]map[string]any{
 		"fleet_dispatch_task": {"project_id": "p1", "goal": "x"},
 		"fleet_retry_task":    {"task_id": "t-failed"},
-		"fleet_approve_task":  {"task_id": "t-review", "confirm": true},
+		"fleet_approve_task":  {"task_id": "t-ready", "confirm": true},
 	} {
 		res, _ := h.call(tool, args)
 		if !isErr(res) || code(res) != "read_only" {
@@ -202,7 +234,7 @@ func TestReadOnlyRefusesWritesWithoutCalling(t *testing.T) {
 
 func TestConfirmationRequired(t *testing.T) {
 	h := newHarness(t, nil)
-	res, _ := h.call("fleet_approve_task", map[string]any{"task_id": "t-review"})
+	res, _ := h.call("fleet_approve_task", map[string]any{"task_id": "t-ready"})
 	if code(res) != "confirmation_required" || h.fake.calls("POST") != 0 {
 		t.Fatalf("approve without confirm: %v", res)
 	}
@@ -214,8 +246,8 @@ func TestConfirmationRequired(t *testing.T) {
 	if isErr(res) {
 		t.Fatalf("plain dispatch should not need confirm: %v", res)
 	}
-	res, _ = h.call("fleet_approve_task", map[string]any{"task_id": "t-review", "confirm": true})
-	if isErr(res) || h.fake.calls("POST /api/fleet/tasks/t-review/approve") != 1 {
+	res, _ = h.call("fleet_approve_task", map[string]any{"task_id": "t-ready", "confirm": true})
+	if isErr(res) || h.fake.calls("POST /api/fleet/tasks/t-ready/approve") != 1 {
 		t.Fatalf("confirmed approve: %v", res)
 	}
 }
@@ -226,7 +258,7 @@ func TestStateMappingRefusesBadActions(t *testing.T) {
 	if code(res) != "action_unavailable" || !strings.Contains(text, "still running") {
 		t.Fatalf("approve running task: %v", res)
 	}
-	res, _ = h.call("fleet_retry_task", map[string]any{"task_id": "t-review"})
+	res, _ = h.call("fleet_retry_task", map[string]any{"task_id": "t-ready"})
 	if code(res) != "action_unavailable" {
 		t.Fatalf("retry review task: %v", res)
 	}
@@ -331,5 +363,150 @@ func TestParseErrorAndNotification(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if len(lines) != 1 || !strings.Contains(lines[0], "-32700") {
 		t.Fatalf("got %q", out.String())
+	}
+}
+
+func TestApproveRefusalNamesOpenItemsAndTool(t *testing.T) {
+	h := newHarness(t, nil)
+	h.fake.tasks["t-review"]["actions"] = []any{"reply", "discard"}
+	res, text := h.call("fleet_approve_task", map[string]any{"task_id": "t-review", "confirm": true})
+	if code(res) != "action_unavailable" {
+		t.Fatalf("got %v", res)
+	}
+	for _, want := range []string{"item-1", "item-2", "fleet_decide_acceptance_item", "fleet_task_acceptance"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("refusal lacks %q: %s", want, text)
+		}
+	}
+	if h.fake.calls("POST") != 0 {
+		t.Error("nothing should be sent")
+	}
+}
+
+func TestTaskAcceptanceRead(t *testing.T) {
+	h := newHarness(t, func(c *Config, _ *fakeFleet) { c.AllowWrite = false })
+	res, _ := h.call("fleet_task_acceptance", map[string]any{"task_id": "t-review"})
+	data := res["structuredContent"].(map[string]any)["data"].(map[string]any)
+	if len(data["acceptance_items"].([]any)) != 2 || data["acceptance"] == nil {
+		t.Fatalf("got %v", data)
+	}
+}
+
+func TestDecideAcceptanceItem(t *testing.T) {
+	h := newHarness(t, nil)
+	args := func(m map[string]any) map[string]any { m["task_id"] = "t-review"; return m }
+	decide := "POST /api/fleet/tasks/t-review/acceptance/decide"
+
+	if res, _ := h.call("fleet_decide_acceptance_item", args(map[string]any{"item_id": "item-1", "decision": "approved"})); code(res) != "confirmation_required" {
+		t.Fatalf("without confirm: %v", res)
+	}
+	refused := map[string]map[string]any{
+		"no evidence":  {"item_id": "item-2", "decision": "approved", "confirm": true},
+		"unknown item": {"item_id": "item-9", "decision": "approved", "confirm": true},
+		"note missing": {"item_id": "item-2", "decision": "needs_evidence", "confirm": true},
+		"bad decision": {"item_id": "item-1", "decision": "maybe", "confirm": true},
+	}
+	for name, a := range refused {
+		if res, _ := h.call("fleet_decide_acceptance_item", args(a)); !isErr(res) {
+			t.Errorf("%s: should be refused", name)
+		}
+	}
+	res, _ := h.call("fleet_decide_acceptance_item", map[string]any{"task_id": "t-run", "item_id": "item-1", "decision": "approved", "confirm": true})
+	if code(res) != "action_unavailable" {
+		t.Errorf("running task: %v", res)
+	}
+	if h.fake.calls("POST") != 0 {
+		t.Fatalf("refusals sent %v", h.fake.requests)
+	}
+	res, _ = h.call("fleet_decide_acceptance_item", args(map[string]any{"item_id": "item-1", "decision": "approved", "confirm": true}))
+	if isErr(res) || h.fake.calls(decide) != 1 {
+		t.Fatalf("allowed decision: %v", res)
+	}
+	res, _ = h.call("fleet_decide_acceptance_item", args(map[string]any{"item_id": "item-2", "decision": "needs_evidence", "note": "add a test", "confirm": true}))
+	if isErr(res) || h.fake.calls(decide) != 2 {
+		t.Fatalf("needs_evidence: %v", res)
+	}
+	ro := newHarness(t, func(c *Config, _ *fakeFleet) { c.AllowWrite = false })
+	if res, _ := ro.call("fleet_decide_acceptance_item", args(map[string]any{"item_id": "item-1", "decision": "approved", "confirm": true})); code(res) != "read_only" {
+		t.Error("read-only must refuse")
+	}
+}
+
+func TestRequestEvidence(t *testing.T) {
+	h := newHarness(t, nil)
+	// t-failed allows reply and has an item marked needs_evidence.
+	if res, _ := h.call("fleet_request_evidence", map[string]any{"task_id": "t-failed"}); isErr(res) || h.fake.calls("POST /api/fleet/tasks/t-failed/acceptance/request-evidence") != 1 {
+		t.Fatalf("allowed: %v", res)
+	}
+	// t-review allows reply but no item needs evidence.
+	if res, _ := h.call("fleet_request_evidence", map[string]any{"task_id": "t-review"}); code(res) != "action_unavailable" {
+		t.Errorf("no item marked: %v", res)
+	}
+	// t-run does not allow reply.
+	if res, _ := h.call("fleet_request_evidence", map[string]any{"task_id": "t-run"}); code(res) != "action_unavailable" {
+		t.Errorf("reply not allowed: %v", res)
+	}
+	if h.fake.calls("POST") != 1 {
+		t.Errorf("refusals sent requests: %v", h.fake.requests)
+	}
+}
+
+func TestReplyAndDiscard(t *testing.T) {
+	h := newHarness(t, nil)
+	if res, _ := h.call("fleet_reply_task", map[string]any{"task_id": "t-review", "text": "please add tests"}); isErr(res) || h.fake.calls("POST /api/fleet/tasks/t-review/reply") != 1 {
+		t.Fatalf("reply: %v", res)
+	}
+	if res, _ := h.call("fleet_reply_task", map[string]any{"task_id": "t-run", "text": "hi"}); code(res) != "action_unavailable" {
+		t.Errorf("reply on running task: %v", res)
+	}
+	if res, _ := h.call("fleet_reply_task", map[string]any{"task_id": "t-review"}); code(res) != "invalid_arguments" {
+		t.Errorf("reply without text: %v", res)
+	}
+	if res, _ := h.call("fleet_discard_task", map[string]any{"task_id": "t-review"}); code(res) != "confirmation_required" {
+		t.Errorf("discard without confirm: %v", res)
+	}
+	if res, _ := h.call("fleet_discard_task", map[string]any{"task_id": "t-run", "confirm": true}); code(res) != "action_unavailable" {
+		t.Errorf("discard running task: %v", res)
+	}
+	if h.fake.calls("POST /api/fleet/tasks/t-review/discard")+h.fake.calls("POST /api/fleet/tasks/t-run") != 0 {
+		t.Fatal("refused calls were sent")
+	}
+	if res, _ := h.call("fleet_discard_task", map[string]any{"task_id": "t-review", "confirm": true}); isErr(res) || h.fake.calls("POST /api/fleet/tasks/t-review/discard") != 1 {
+		t.Fatalf("discard: %v", res)
+	}
+}
+
+func TestDispatchConfirmationByTrustMode(t *testing.T) {
+	h := newHarness(t, nil)
+	dispatch := func(a map[string]any) map[string]any { res, _ := h.call("fleet_dispatch_task", a); return res }
+	posts := func() int { return h.fake.calls("POST /api/fleet/tasks") }
+
+	if res := dispatch(map[string]any{"project_id": "p1", "goal": "g"}); isErr(res) {
+		t.Fatalf("local-only ship needs no confirm: %v", res)
+	}
+	if res := dispatch(map[string]any{"project_id": "p2", "goal": "g"}); code(res) != "confirmation_required" {
+		t.Fatalf("direct-pr ship without confirm: %v", res)
+	}
+	if res := dispatch(map[string]any{"project_id": "p2", "issue": 5, "shape": "ship"}); code(res) != "confirmation_required" {
+		t.Fatalf("issue dispatch to direct-pr without confirm: %v", res)
+	}
+	if n := posts(); n != 1 {
+		t.Fatalf("refusals sent requests, posts=%d", n)
+	}
+	if res := dispatch(map[string]any{"project_id": "p3", "goal": "g"}); !isErr(res) || posts() != 1 {
+		t.Fatalf("project without trust mode must be refused: %v", res)
+	}
+	if res := dispatch(map[string]any{"project_id": "nope", "goal": "g"}); !isErr(res) || posts() != 1 {
+		t.Fatalf("unreadable project must be refused: %v", res)
+	}
+	if res := dispatch(map[string]any{"project_id": "p2", "goal": "g", "confirm": true}); isErr(res) || posts() != 2 {
+		t.Fatalf("confirmed dispatch: %v", res)
+	}
+	if res := dispatch(map[string]any{"project_id": "p2", "goal": "g", "shape": "scout"}); isErr(res) || posts() != 3 {
+		t.Fatalf("scout needs no confirm: %v", res)
+	}
+	// A scout does not even need the project to be readable.
+	if res := dispatch(map[string]any{"project_id": "p3", "goal": "g", "shape": "scout"}); isErr(res) {
+		t.Fatalf("scout: %v", res)
 	}
 }
