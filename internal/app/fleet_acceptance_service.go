@@ -213,6 +213,7 @@ func (f *FleetService) DispatchIssueWith(ctx context.Context, actor fleet.Actor,
 		req.AllowUnverified = true
 	}
 	if req.Issue <= 0 || f.Accept == nil {
+		req.Goal = f.Config.Questions.shipGoal(req.Shape, req.Goal)
 		return f.Commander.Dispatch(ctx, actor, req)
 	}
 	if strings.TrimSpace(actor.ID) == "" {
@@ -271,7 +272,7 @@ func (f *FleetService) DispatchIssueWith(ctx context.Context, actor fleet.Actor,
 	criteria := openCriteria(issue)
 	task, err := f.Store.CreateTask(ctx, fleet.NewTask{
 		ProjectID: req.ProjectID, Shape: req.Shape, Model: req.Model, Priority: req.Priority, Budget: req.Budget,
-		Goal:   fleetDispatchGoal(req.Shape, acceptanceGoal(req.Issue, issue, criteria)),
+		Goal:   f.Config.Questions.shipGoal(req.Shape, fleetDispatchGoal(req.Shape, acceptanceGoal(req.Issue, issue, criteria))),
 		Source: fleet.Source{Kind: fleet.SourceIssue, IssueNumber: req.Issue},
 	})
 	if err != nil {

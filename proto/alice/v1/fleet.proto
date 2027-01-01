@@ -131,6 +131,44 @@ message FleetTask {
   // issue was closed, "pr_merged" for one finished because its pull request
   // was merged. Empty otherwise.
   string ended_outside = 41;
+  // The question with options the agent is waiting on. Absent when the task
+  // is not waiting for an answer, or was asked in plain text.
+  FleetQuestion question = 42;
+}
+
+// FleetQuestion is a question an agent asked with options to choose from. All
+// text in it was written by the agent: show it as plain text.
+message FleetQuestion {
+  // Names this question when answering it.
+  string id = 1;
+  // What the agent wrote around the options.
+  string intro = 2;
+  // Empty when fallback_reason is set.
+  repeated FleetQuestionItem items = 3;
+  // Why the options cannot be offered, in which case intro holds all of it as
+  // text: "invalid_format", "too_many_questions", "too_many_options",
+  // "text_too_long", "reserved_label" or "contains_link".
+  string fallback_reason = 4;
+}
+
+message FleetQuestionItem {
+  string question = 1;
+  // Empty for a question that is only answered in words.
+  repeated FleetQuestionOption options = 2;
+}
+
+message FleetQuestionOption {
+  string label = 1;
+  string description = 2;
+  bool recommended = 3;
+}
+
+// FleetAnswer answers one question of a FleetQuestion.
+message FleetAnswer {
+  // The chosen option, counted from 1; 0 when none was chosen.
+  int32 option = 1;
+  // An answer in words, or a note on the chosen option.
+  string text = 2;
 }
 
 // FleetBlockedAction is a command that cannot be carried out right now.
@@ -493,6 +531,12 @@ message FleetGitHubStatus {
 message FleetReplyRequest {
   string text = 1;
   bool ignore_budget = 2;
+  // Set to answer a FleetQuestion. The reply is refused with "question_stale"
+  // unless the task is still waiting on this very question. text is then a
+  // note on all of it, and ignore_budget is not used.
+  string question_id = 3;
+  // One per question, in order.
+  repeated FleetAnswer answers = 4;
 }
 
 // Body of POST /api/fleet/tasks/{id}/cancel.

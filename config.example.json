@@ -133,6 +133,13 @@
       "exclude_labels": ["duplicate", "invalid", "wontfix"],
       "reconcile_seconds": 120
     },
+    "questions": {
+      "max_questions": 4,
+      "max_options": 5,
+      "max_question_chars": 200,
+      "max_label_chars": 40,
+      "max_description_chars": 100
+    },
     "review": {
       "max_rounds": 3,
       "budget_usd": 5,

@@ -214,7 +214,7 @@ func TestFleetShipPostsCardAndCarriesOptions(t *testing.T) {
 	if task.Shape != fleet.ShapeShip || task.Model != "opus" || task.Budget.CostUSD != 2.5 {
 		t.Fatalf("task = shape %s model %q budget %+v", task.Shape, task.Model, task.Budget)
 	}
-	if task.Goal != "修好登入測試\n第二行說明" {
+	if task.Goal != (fleetQuestionConfig{}).shipGoal(fleet.ShapeShip, "修好登入測試\n第二行說明") {
 		t.Fatalf("goal = %q", task.Goal)
 	}
 	sent, edits := e.msgr.counts()

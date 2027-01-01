@@ -48,7 +48,7 @@ func (t *TelegramBot) fleetCompat(ctx context.Context, key chatKey, userID int64
 		return t.fleetCompatAct(ctx, key, userID, command, parts, "/fleet tasks",
 			[]fleet.Status{fleet.StatusNeedsDecision},
 			func(id string) error {
-				_, err := t.fleet.Commander.Reply(ctx, fleetActor(userID), fleet.ReplyRequest{TaskID: id, Text: instruction})
+				_, err := t.fleet.Reply(ctx, fleetActor(userID), fleet.ReplyRequest{TaskID: id, Text: instruction})
 				return err
 			}, "fleet_compat_resumed")
 	case "/close":

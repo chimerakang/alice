@@ -145,7 +145,7 @@ func TestFleetAPITasks(t *testing.T) {
 	got := e.get("/api/fleet/tasks/" + first.ID)
 	for key, want := range map[string]any{
 		"id": first.ID, "project_id": e.project.ID, "project_name": e.project.Name, "shape": "ship",
-		"goal": "one", "status": "queued", "liveness": "unknown", "model": "opus", "budget_cost_usd": float64(3),
+		"goal": (fleetQuestionConfig{}).shipGoal(fleet.ShapeShip, "one"), "status": "queued", "liveness": "unknown", "model": "opus", "budget_cost_usd": float64(3),
 		"source_kind": "manual", "trust_mode": "local-only",
 	} {
 		if got[key] != want {

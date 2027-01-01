@@ -14,7 +14,7 @@ import (
 )
 
 // The reason the fleet records when an agent stops to ask something.
-const reasonAgentWaiting = "agent is waiting for an answer"
+const reasonAgentWaiting = fleetReasonAgentWaiting
 
 type fakeDocs struct {
 	mu   sync.Mutex

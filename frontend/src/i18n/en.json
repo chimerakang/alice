@@ -940,6 +940,27 @@
       "carry_on": "Carry on",
       "retry_vs_reply_hint": "Retry starts a new session and redoes the task from its original goal; earlier instructions are lost. Send instructions continues in the existing session."
     },
+    "question": {
+      "title": "The agent asks",
+      "from_agent": "The agent wrote these questions and options. Choosing only replies to the agent; it does not approve, merge or discard the task.",
+      "recommended": "recommended",
+      "text_label": "Answer or note for question {{n}}",
+      "text_placeholder": "Answer in your own words, or add a note (optional)",
+      "text_placeholder_open": "Type your answer",
+      "note_placeholder": "Note on all of it (optional)",
+      "send": "Send answers",
+      "hint_one": "Pressing an option sends it. To add a note, write it first.",
+      "missing": "Question {{n}} has no answer yet",
+      "ready": "All answers are sent together.",
+      "stale": "Nothing was sent: this question was already answered, or the task is no longer waiting for an answer.",
+      "fallback": "The agent's options cannot be shown as buttons: {{reason}}. Please reply in words.",
+      "why_invalid_format": "the format is not valid",
+      "why_too_many_questions": "there are too many questions",
+      "why_too_many_options": "a question has too many options",
+      "why_text_too_long": "the text is too long",
+      "why_reserved_label": "an option is named like a system action",
+      "why_contains_link": "a question or option contains a link"
+    },
     "confirm": {
       "cancel_title": "Cancel this task?",
       "cancel_body": "A running agent is stopped. The checkout and the branch are kept.",

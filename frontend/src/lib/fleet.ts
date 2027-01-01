@@ -199,6 +199,14 @@ export function describeEvent(event: FleetEvent): string {
       return toolSummary(p);
     case "agent.tool_result":
       return "";
+    case "question.answered": {
+      const items = Array.isArray(p.items) ? (p.items as Record<string, unknown>[]) : [];
+      const answers = items.map((item) => {
+        const said = [item?.selected, item?.text].filter((v) => typeof v === "string" && v !== "").join(" — ");
+        return `${typeof item?.question === "string" ? item.question : ""} → ${said || "…"}`;
+      });
+      return [...answers, str("note")].filter(Boolean).join(" · ");
+    }
     case "wake":
       return [str("kind"), str("detail")].filter(Boolean).join(" · ");
     case "verify.result": {
