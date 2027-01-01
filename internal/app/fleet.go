@@ -263,6 +263,10 @@ type FleetService struct {
 	AutoDelivery *fleetAutoDeliverer
 	// Review runs the independent AI code review of opted-in projects.
 	Review *fleetReviewService
+	// reviewSettingsMu serialises SetProjectReviewSettings: the core reads a
+	// project and writes it back in separate steps, so two partial updates
+	// at once could otherwise drop one of them.
+	reviewSettingsMu sync.Mutex
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
