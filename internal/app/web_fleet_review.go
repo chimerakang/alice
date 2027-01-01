@@ -12,7 +12,9 @@ import (
 // registerFleetReviewRoutes adds the routes of the independent AI review:
 //
 //	GET /api/fleet/tasks/{id}/reviews   the task's rounds, spend and result
-//	PUT /api/fleet/projects/{id}/review {"enabled": true|false}
+//	PUT /api/fleet/projects/{id}/review {"enabled": true|false, "read_paths": ["/abs/dir"]}
+//
+// read_paths is optional; leaving it out keeps the project's list.
 func (wi *WebInterface) registerFleetReviewRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/fleet/tasks/{id}/reviews", wi.fleetHandler(false, wi.fleetTaskReviews))
 	mux.HandleFunc("PUT /api/fleet/projects/{id}/review", wi.fleetHandler(true, wi.fleetSetProjectReview))
@@ -31,15 +33,46 @@ func (wi *WebInterface) fleetSetProjectReview(ctx context.Context, svc *FleetSer
 	if err := readFleetBody(r, &body); err != nil {
 		return nil, err
 	}
-	enabled, ok := body.GetFields()["enabled"]
-	if _, isBool := enabled.GetKind().(*structpb.Value_BoolValue); !ok || !isBool || len(body.GetFields()) != 1 {
-		return nil, fleetBadRequest(`body must be {"enabled": true} or {"enabled": false}`)
+	const usage = `body must be {"enabled": true|false} with an optional "read_paths" list of directories`
+	var (
+		enabled   *bool
+		readPaths *[]string
+	)
+	for name, value := range body.GetFields() {
+		switch v := value.AsInterface().(type) {
+		case bool:
+			if name != "enabled" {
+				return nil, fleetBadRequest(usage)
+			}
+			enabled = &v
+		case []any:
+			if name != "read_paths" {
+				return nil, fleetBadRequest(usage)
+			}
+			paths := []string{}
+			for _, item := range v {
+				p, ok := item.(string)
+				if !ok {
+					return nil, fleetBadRequest(usage)
+				}
+				if _, err := fleetReviewResolveReadPath(p); err != nil {
+					return nil, fleetBadRequest(err.Error())
+				}
+				paths = append(paths, p)
+			}
+			readPaths = &paths
+		default:
+			return nil, fleetBadRequest(usage)
+		}
 	}
-	p, err := svc.SetProjectReview(ctx, wi.fleetWebActor(), r.PathValue("id"), enabled.GetBoolValue())
+	if enabled == nil {
+		return nil, fleetBadRequest(usage)
+	}
+	p, err := svc.SetProjectReview(ctx, wi.fleetWebActor(), r.PathValue("id"), *enabled, readPaths)
 	if err != nil {
 		return nil, err
 	}
-	return structpb.NewStruct(map[string]any{"project_id": p.ID, "enabled": fleetReviewEnabled(p)})
+	return fleetStructOf(map[string]any{"project_id": p.ID, "enabled": fleetReviewEnabled(p), "read_paths": fleetReviewReadPathList(p)})
 }
 
 // fleetStructOf turns a JSON-tagged value into a response message.

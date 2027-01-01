@@ -772,7 +772,7 @@ func (realReviewGates) FleetContainmentPassed(context.Context, string, string) (
 // (not the gate) answer pass for every acceptance item of issue.
 func (e *autoEnv) useRealReview(issue int, verdict string) *fakeReviewer {
 	e.t.Helper()
-	if _, err := e.svc.SetProjectReview(context.Background(), fleetActor(42), e.project.ID, true); err != nil {
+	if _, err := e.svc.SetProjectReview(context.Background(), fleetActor(42), e.project.ID, true, nil); err != nil {
 		e.t.Fatal(err)
 	}
 	var ids []string
@@ -865,7 +865,7 @@ func TestAutoDeliveryRealReviewStaleMissingAndRejected(t *testing.T) {
 		id := e.shipTask(511)
 		e.useRealReview(511, fleetVerdictPass)
 		e.reviewOnce(id)
-		if _, err := e.svc.SetProjectReview(context.Background(), fleetActor(42), e.project.ID, false); err != nil {
+		if _, err := e.svc.SetProjectReview(context.Background(), fleetActor(42), e.project.ID, false, nil); err != nil {
 			t.Fatal(err)
 		}
 		rec := e.step(id)
