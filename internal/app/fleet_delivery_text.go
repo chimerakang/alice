@@ -43,6 +43,10 @@ func renderFleetDelivery(loc func(string, map[string]string) string, d fleetDeli
 		lines = append(lines, "  "+mark+" "+fleetClip(firstNonEmpty(c.Command, c.Name), 80))
 	}
 
+	if line := fleetItemsProgress(loc, d.Accept); line != "" {
+		lines = append(lines, line)
+	}
+
 	if d.StopReason != "" {
 		lines = append(lines, loc("fleet_dv_stop", map[string]string{"{reason}": fleetClip(firstLineOf(d.StopReason), 300)}))
 	}
@@ -68,8 +72,34 @@ func renderFleetDelivery(loc func(string, map[string]string) string, d fleetDeli
 	if detailsURL != "" {
 		lines = append(lines, loc("fleet_dv_details", map[string]string{"{url}": detailsURL}))
 	}
-	if d.Next != "" {
+	if d.Next == deliveryNextDecideItems {
+		lines = append(lines, fleetItemsNext(loc, d.TaskID, d.Accept, detailsURL))
+	} else if d.Next != "" {
 		lines = append(lines, loc("fleet_dv_next_"+d.Next, nil))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// fleetItemsProgress says how many acceptance items are approved, or "" for a
+// task without any.
+func fleetItemsProgress(loc func(string, map[string]string) string, st acceptState) string {
+	approved, total := st.Counts()
+	if !st.Structured || total == 0 {
+		return ""
+	}
+	return loc("fleet_dv_items_progress", map[string]string{
+		"{approved}": strconv.Itoa(approved), "{total}": strconv.Itoa(total),
+	})
+}
+
+// fleetItemsNext says that acceptance items hold the task back and where to
+// decide them. They are decided on the dashboard; with no dashboard address
+// configured it names the task to open there.
+func fleetItemsNext(loc func(string, map[string]string) string, taskID string, st acceptState, detailsURL string) string {
+	approved, total := st.Counts()
+	where := loc("fleet_dv_items_where", map[string]string{"{id}": taskID})
+	if detailsURL != "" {
+		where = loc("fleet_dv_items_link", map[string]string{"{url}": detailsURL})
+	}
+	return loc("fleet_dv_next_decide_items", map[string]string{"{open}": strconv.Itoa(total - approved)}) + "\n" + where
 }

@@ -12,6 +12,7 @@ import type {
   FleetEpicRequest,
   FleetGitHubStatus,
   FleetIssue,
+  FleetMergeHold,
   FleetMilestone,
   FleetProject,
   FleetProjectRequest,
@@ -49,12 +50,15 @@ export function setApiToken(token: string): void {
 export class FleetApiError extends Error {
   status: number;
   code: string;
+  /** Set when a merge was held back by the pull request's checks. */
+  mergeHold: FleetMergeHold | null;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, mergeHold: FleetMergeHold | null = null) {
     super(message);
     this.name = "FleetApiError";
     this.status = status;
     this.code = code;
+    this.mergeHold = mergeHold;
   }
 
   /** The server wants an API token, or the one sent is wrong. */
@@ -89,7 +93,7 @@ async function request<T>(method: string, url: string, body?: unknown, isCommand
   }
   if (!res.ok) {
     const e = (parsed ?? {}) as Partial<FleetErrorBody>;
-    throw new FleetApiError(res.status, e.code || "error", e.error || `HTTP ${res.status}`);
+    throw new FleetApiError(res.status, e.code || "error", e.error || `HTTP ${res.status}`, e.merge_hold ?? null);
   }
   return parsed as T;
 }

@@ -577,7 +577,14 @@ func (t *TelegramBot) handleFleetCallback(key chatKey, userID int64, queryID, da
 		answer("fleet_cb_unknown", nil)
 		return
 	}
-	if err != nil {
+	if hold, ok := fleetMergeHoldOf(err); ok {
+		// The names of the checks do not fit in an answer, and it vanishes:
+		// the explanation goes to the topic. The task is as it was, so its
+		// card keeps the button for another try.
+		msgKey, vars := hold.message()
+		t.send(key, t.fleetMsg(key.chatID, msgKey, vars))
+		answer("fleet_cb_merge_held", nil)
+	} else if err != nil {
 		answer("fleet_error", map[string]string{"{error}": err.Error()})
 	} else {
 		answer("fleet_cb_"+strings.TrimSuffix(action, "!"), nil)

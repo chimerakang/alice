@@ -62,6 +62,13 @@ describe("project form", () => {
     expect(projectRequest(english).req?.issue_language).toBe("en");
   });
 
+  it("waits for checks unless the project says otherwise, and sends what the form holds", () => {
+    expect(projectRequest(projectDraft(project)).req?.skip_merge_checks).toBe(false);
+    const skipping = projectDraft({ ...project, skip_merge_checks: true } as FleetProject);
+    expect(skipping.skip_merge_checks).toBe(true);
+    expect(projectRequest(skipping).req?.skip_merge_checks).toBe(true);
+  });
+
   it("is not serial unless the project says so, and sends what the form holds", () => {
     expect(projectDraft(project).serial).toBe(false);
     expect(projectRequest(projectDraft(project)).req?.serial).toBe(false);

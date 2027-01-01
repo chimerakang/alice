@@ -195,6 +195,14 @@ function ProjectPanel({ project }: { project: FleetProject }) {
         </span>
       </label>
 
+      <label className="flex items-start gap-2 text-xs text-gray-400">
+        <input type="checkbox" checked={draft.skip_merge_checks} onChange={(e) => set("skip_merge_checks", e.target.checked)} className="mt-0.5" data-testid="project-skip-merge-checks" />
+        <span>
+          <span className="text-gray-200">{t("fleet.projects.skip_merge_checks")}</span>
+          <span className="block text-gray-500">{t("fleet.projects.skip_merge_checks_help")}</span>
+        </span>
+      </label>
+
       {unverified && (
         <p className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning" data-testid="no-verify-warning">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
