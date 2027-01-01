@@ -1037,7 +1037,8 @@
       "checks_of_run": "第 {{run}} 輪的驗收項目",
       "checks_previous": "上一輪（第 {{run}} 輪）的結果，不是本輪",
       "stop": "停止原因",
-      "note": "Agent 交付說明",
+      "fleet_verification": "Fleet 驗證（代理完成後由 Fleet 另行執行）",
+      "note": "Agent 自述（Fleet 未驗證）",
       "note_missing": "Agent 沒有留下交付說明。",
       "changes": "變更 {{files}} 個檔案，+{{ins}} −{{del}}",
       "completed": "已完成",
@@ -1277,6 +1278,75 @@
         "test": "測試",
         "file": "檔案"
       }
+    },
+    "auto_delivery": {
+      "title": "自動交付",
+      "fleet_off": "Fleet 自動交付未啟用（fleet.auto_delivery.enabled）。",
+      "not_started": "尚未開始。",
+      "handoff": "人工接手",
+      "target": "目標分支",
+      "version": "版本",
+      "review": "獨立審查",
+      "ci": "CI",
+      "merged": "合併提交",
+      "issue_open": "Issue 保持開啟",
+      "run": "立即檢查",
+      "reset": "重新嘗試",
+      "in_progress": "進行中，會自動再次檢查。",
+      "stage": {
+        "new": "尚未開始",
+        "blocked": "已停止，需要人工處理",
+        "waiting": "等待 CI",
+        "manual": "檢查通過，待人工核准",
+        "opening_pr": "正在開 PR",
+        "pr_open": "PR 已開啟",
+        "merging": "合併中",
+        "merged": "已合併，正在回寫 Issue",
+        "closed": "已交付"
+      },
+      "review_state": {
+        "none": "尚未審查",
+        "passed": "通過",
+        "rejected": "此版本未通過",
+        "error": "錯誤",
+        "unavailable": "無法使用",
+        "pending": "審查中",
+        "off": "專案未開啟",
+        "stale": "不涵蓋此版本",
+        "base_mismatch": "比較基準不同",
+        "not_applicable": "不需要（無變更需落地）"
+      },
+      "ci_state": {
+        "none": "尚未檢查",
+        "passed": "通過",
+        "pending": "執行中",
+        "failed": "失敗",
+        "unknown": "無法判定"
+      }
+    },
+    "tools": {
+      "title": "工具",
+      "recheck": "重新檢查",
+      "name": "工具",
+      "status": "狀態",
+      "path": "解析路徑",
+      "version": "版本",
+      "required": "必要",
+      "optional": "選用",
+      "run_as": "以 {{user}} 身分檢查",
+      "env_keys": "專案環境變數：{{keys}}（不顯示值）",
+      "verify_source": "此頁的驗證結果來自代理完成後 Fleet 另行執行的驗證；代理自行執行的命令不計入。",
+      "state": {
+        "ok": "PATH 可用",
+        "known_path_only": "僅指定路徑可用",
+        "not_found": "找不到",
+        "not_executable": "無執行權限",
+        "version_mismatch": "版本不符",
+        "timeout": "探測逾時"
+      },
+      "at_dispatch": "派工當時（{{time}}）",
+      "now": "目前",
+      "env_received": "{{purpose}} 實際取得的變數：{{names}}（僅名稱）"
     }
   }
 }

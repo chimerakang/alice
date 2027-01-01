@@ -46,6 +46,7 @@ export default function FleetDeliverySummary({ delivery: d, onShowDiff }: { deli
       )}
 
       <div data-testid="fleet-delivery-verify" data-state={d.verification}>
+        <p className="text-xs font-medium text-gray-400">{t("fleet.delivery.fleet_verification")}</p>
         <p className={`text-sm font-medium ${stateTone[d.verification]}`}>{t(`fleet.delivery.verify_${d.verification}`)}</p>
         {d.checks.length > 0 && (
           <div className="mt-1 space-y-1">

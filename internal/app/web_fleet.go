@@ -68,6 +68,7 @@ func (wi *WebInterface) registerFleetRoutes(mux *http.ServeMux) {
 	query("/api/fleet/tasks/{id}/diff", wi.fleetTaskDiff)
 	query("/api/fleet/tasks/{id}/verifications", wi.fleetTaskVerifications)
 	query("/api/fleet/tasks/{id}/delivery", wi.fleetTaskDelivery)
+	wi.registerFleetToolRoutes(mux)
 	query("/api/fleet/events", wi.fleetEvents)
 	query("/api/fleet/audit", wi.fleetAudit)
 
@@ -78,8 +79,10 @@ func (wi *WebInterface) registerFleetRoutes(mux *http.ServeMux) {
 	command("POST /api/fleet/epics", wi.fleetCreateEpic)
 	command("POST /api/fleet/tasks/{id}/{action}", wi.fleetTaskAction)
 	command("POST /api/fleet/tasks/{id}/acceptance/{op}", wi.fleetAcceptanceOp)
+	wi.registerFleetReviewRoutes(mux)
 
 	wi.registerFleetProjectRoutes(mux)
+	wi.registerFleetAutoDeliveryRoutes(mux)
 }
 
 // fleetHandler wraps a fleet endpoint: recovery, the token check for
@@ -187,6 +190,11 @@ func fleetErrorStatus(err error) (int, string) {
 		return http.StatusConflict, "action_unavailable"
 	case errors.Is(err, errAcceptConflict):
 		return http.StatusConflict, "acceptance"
+	case errors.Is(err, fleet.ErrChecksPending), errors.Is(err, fleet.ErrChecksFailed):
+		// Minimal mapping so approve/merge is not a 500; wording is #305.
+		return http.StatusConflict, "checks_not_passed"
+	case errors.Is(err, errFleetToolsUnavailable):
+		return http.StatusConflict, "tools_unavailable"
 	case errors.Is(err, errAcceptInvalid), errors.Is(err, errFleetBadRequest),
 		errors.Is(err, fleet.ErrInvalidTask), errors.Is(err, fleet.ErrInvalidProject),
 		errors.Is(err, fleet.ErrNotGitRepo), errors.Is(err, fleet.ErrInvalidNotifyMode),

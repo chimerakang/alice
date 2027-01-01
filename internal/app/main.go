@@ -680,6 +680,11 @@ func Main() {
 	if warning := config.Fleet.backendWarning(); warning != "" {
 		log.Printf("⚠️ Warning: %s", warning)
 	}
+	if len(config.Fleet.ProjectTools) > 0 {
+		if msg := toolConfigFileProblem("config.json"); msg != "" {
+			log.Printf("[fleet] warning: %s", msg)
+		}
+	}
 	svc, err := NewFleetService(config.Fleet, fleetDatabase(), config.DatabasePath, config.Model)
 	if err == nil {
 		svc.Routing = config.ModelRouting

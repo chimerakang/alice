@@ -29,6 +29,9 @@ func renderFleetDelivery(loc func(string, map[string]string) string, d fleetDeli
 	default:
 		lines = append(lines, loc("fleet_dv_verify_"+d.Verification, nil))
 	}
+	if d.Verification == deliveryVerifyPassed || d.Verification == deliveryVerifyFailed {
+		lines = append(lines, loc("fleet_dv_verify_source", nil))
+	}
 	if d.ChecksPrevious && total > 0 {
 		lines = append(lines, loc("fleet_dv_verify_previous", counts))
 	}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { clsx } from "clsx";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, CheckCircle2, FolderGit2, Plus, XCircle } from "lucide-react";
+import FleetToolsPanel from "@/components/fleet/FleetToolsPanel";
 import FleetUnavailable from "@/components/fleet/FleetUnavailable";
 import { FleetApiError, fleetApi, getApiToken, setApiToken } from "@/lib/fleetApi";
 import { formatDuration } from "@/lib/fleet";
@@ -88,6 +89,8 @@ function ProjectPanel({ project }: { project: FleetProject }) {
       setSaving(false);
     }
   }
+
+  const loadTools = useCallback(() => fleetApi.getProjectTools(project.id), [project.id]);
 
   async function tryVerify() {
     setTrying(true);
@@ -219,6 +222,10 @@ function ProjectPanel({ project }: { project: FleetProject }) {
         {message && <span className={clsx("text-xs break-words", message.ok ? "text-success" : "text-error")}>{message.text}</span>}
       </div>
       {needToken && <TokenForm onSaved={() => { setNeedToken(false); setMessage(null); }} />}
+      <FleetToolsPanel
+        load={loadTools}
+        recheck={() => fleetApi.recheckProjectTools(project.id)}
+      />
 
       {results && (
         <div className="space-y-2" data-testid="verify-results">

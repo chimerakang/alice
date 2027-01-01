@@ -109,6 +109,11 @@
     "base_fetch_timeout_seconds": 120,
     "require_verify_commands": false,
     "direct_pr_done_on_merge": false,
+    "auto_delivery": {
+      "enabled": false,
+      "interval_seconds": 120,
+      "max_forge_attempts": 3
+    },
     "reconcile_interval_minutes": 10,
     "stale_after_days": 7,
     "issue_language": "zh-TW",
@@ -124,6 +129,16 @@
       "blocked_labels": ["blocked"],
       "exclude_labels": ["duplicate", "invalid", "wontfix"],
       "reconcile_seconds": 120
+    },
+    "review": {
+      "max_rounds": 3,
+      "budget_usd": 5,
+      "timeout_minutes": 20,
+      "max_age_hours": 72,
+      "settle_seconds": 60,
+      "max_diff_bytes": 262144,
+      "model": "",
+      "binary": ""
     },
     "tier_labels": {
       "docs": "fast",
