@@ -32,6 +32,11 @@ import (
 // branch protection: no admin merge, no force push, and the merge is pinned
 // to the head commit that was reviewed and checked.
 //
+// The independent review is #304's own FleetReviewGate, asked for the base
+// the pull request delivers on (see autoSnapshot.Base and explainReview).
+// The containment check (#208) is not built yet, so for now every task stops
+// at containment_unverified: nothing is merged automatically until it is.
+//
 // Every step is recorded in fleet_auto_deliveries before the remote is
 // written, so a restart or a second call never opens a second pull request,
 // merges twice or closes twice.
@@ -107,6 +112,10 @@ const (
 	autoBlockManualMode        = "manual_mode"
 	autoBlockWriteBack         = "write_back_failed"
 	autoWaitCI                 = "ci_pending"
+	autoWaitReview             = "review_pending"
+	autoBlockReviewOff         = "review_off"
+	autoBlockReviewStale       = "review_stale"
+	autoBlockReviewBase        = "review_base_mismatch"
 )
 
 // Review results as shown.
@@ -115,6 +124,13 @@ const (
 	autoReviewRejected    = "rejected"
 	autoReviewError       = "error"
 	autoReviewUnavailable = "unavailable"
+	autoReviewPending     = "pending"
+	autoReviewOff         = "off"
+	autoReviewStale       = "stale"
+	autoReviewBaseDiffers = "base_mismatch"
+	// autoReviewNotApplicable: a task closed on its evidence lands nothing
+	// on the target, so there is no change for the review to pass.
+	autoReviewNotApplicable = "not_applicable"
 )
 
 // Event types recorded on the task.
@@ -188,12 +204,9 @@ func (c fleetAutoDeliveryConfig) forgeAttempts() int {
 
 // ── contracts with other work ──────────────────────────────────────────────
 
-// fleetReviewGate is the independent review's answer (#304). *FleetService
-// provides it once #304 lands; until then the assertion fails and every
-// delivery stops at review_not_passed. Do not declare the method here.
-type fleetReviewGate interface {
-	FleetReviewPassed(ctx context.Context, taskID, baseSHA, headSHA string) (bool, error)
-}
+// The independent review's answer (#304) is FleetReviewGate, declared and
+// implemented by *FleetService in fleet_review.go. It is reached through
+// FleetReviewGateAllows, so a service without it refuses.
 
 // fleetContainmentGate says whether the task ran contained (#208): no
 // outside writes, no secrets it was not given. Missing means unproven, and
@@ -707,8 +720,12 @@ func (a *fleetAutoDeliverer) policy(ctx context.Context, task fleet.Task, rec au
 
 // snapshot pins the commits being delivered.
 type autoSnapshot struct {
+	// Base is the merge-base of Head with the remote target branch, just
+	// fetched: what the pull request delivers on top of.
 	Base, Head string
 	Files      []string
+	// Target and Remote name the branch Base was read from.
+	Target, Remote string
 }
 
 func (a *fleetAutoDeliverer) snapshot(ctx context.Context, task fleet.Task, pol autoPolicy) (autoSnapshot, *autoStop) {
@@ -743,7 +760,7 @@ func (a *fleetAutoDeliverer) snapshot(ctx context.Context, task fleet.Task, pol 
 	if err != nil {
 		return autoSnapshot{}, stopAt(autoBlockGit, err.Error())
 	}
-	return autoSnapshot{Base: base, Head: head, Files: files}, nil
+	return autoSnapshot{Base: base, Head: head, Files: files, Target: pol.Target, Remote: remote}, nil
 }
 
 func (a *fleetAutoDeliverer) step(ctx context.Context, rec *autoDeliveryRecord, task fleet.Task, entry autoEntry) *autoStop {
@@ -798,7 +815,10 @@ func (a *fleetAutoDeliverer) step(ctx context.Context, rec *autoDeliveryRecord, 
 	if stop := a.checkContainment(ctx, task, snap); stop != nil {
 		return stop
 	}
-	if stop := a.checkReview(ctx, rec, task, snap); stop != nil {
+	if rec.EvidenceOnly {
+		// Nothing is pushed, opened or merged; the review guards those.
+		rec.Review = autoReviewNotApplicable
+	} else if stop := a.checkReview(ctx, rec, task, snap); stop != nil {
 		return stop
 	}
 	if pol.Mode == autoDeliveryModeManual {
@@ -1045,23 +1065,71 @@ func (a *fleetAutoDeliverer) checkContainment(ctx context.Context, task fleet.Ta
 }
 
 func (a *fleetAutoDeliverer) checkReview(ctx context.Context, rec *autoDeliveryRecord, task fleet.Task, snap autoSnapshot) *autoStop {
-	g, ok := a.gates().(fleetReviewGate)
-	if !ok {
-		rec.Review = autoReviewUnavailable
-		return stopAt(autoBlockReview, "the independent review is not available (#304)")
-	}
-	passed, err := g.FleetReviewPassed(ctx, task.ID, snap.Base, snap.Head)
+	passed, err := FleetReviewGateAllows(ctx, a.gates(), task.ID, snap.Base, snap.Head)
 	switch {
+	case errors.Is(err, errFleetReviewGateMissing):
+		rec.Review = autoReviewUnavailable
+		return stopAt(autoBlockReview, "the independent review (#304) is not wired in")
 	case err != nil:
 		rec.Review = autoReviewError
 		return stopAt(autoBlockReview, err.Error())
-	case !passed:
-		// Includes a review of another snapshot: it is stale for this one.
-		rec.Review = autoReviewRejected
-		return stopAt(autoBlockReview, "no passing review for "+shortSHA(snap.Base)+".."+shortSHA(snap.Head))
+	case passed:
+		rec.Review = autoReviewPassed
+		return nil
 	}
-	rec.Review = autoReviewPassed
-	return nil
+	return a.explainReview(ctx, rec, task, snap)
+}
+
+// fleetReviewRounds is satisfied by *FleetService, and by anything that
+// embeds it, so the rounds behind its FleetReviewPassed can be read back.
+type fleetReviewRounds interface{ reviewRoundsOf() *FleetService }
+
+func (f *FleetService) reviewRoundsOf() *FleetService { return f }
+
+// explainReview says why the review did not pass this base and head, from
+// the stored rounds when the gate is the fleet's own review. The answer
+// itself stays FleetReviewPassed's: this only words it.
+func (a *fleetAutoDeliverer) explainReview(ctx context.Context, rec *autoDeliveryRecord, task fleet.Task, snap autoSnapshot) *autoStop {
+	rec.Review = autoReviewRejected
+	generic := stopAt(autoBlockReview, "no passing review for "+shortSHA(snap.Base)+".."+shortSHA(snap.Head))
+	src, ok := a.gates().(fleetReviewRounds)
+	if !ok {
+		return generic
+	}
+	f := src.reviewRoundsOf()
+	if f == nil {
+		return generic
+	}
+	view, err := f.ReviewView(ctx, task.ID)
+	if err != nil {
+		return generic
+	}
+	if !view.Enabled {
+		rec.Review = autoReviewOff
+		return stopAt(autoBlockReviewOff, "project binding "+FleetProjectBindingAIReview+" is not "+fleetAIReviewOn)
+	}
+	if len(view.Rounds) == 0 || view.Rounds[len(view.Rounds)-1].Status == fleetReviewRunning {
+		rec.Review = autoReviewPending
+		return &autoStop{stage: autoStageWaiting, code: autoWaitReview, detail: "the review of " + shortSHA(snap.Head) + " has not finished"}
+	}
+	last := view.Rounds[len(view.Rounds)-1]
+	switch {
+	case last.Status != fleetReviewPassed:
+		return stopAt(autoBlockReview, fmt.Sprintf("round %d is %s: %s", last.Round, last.Status, fleetClip(firstNonEmpty(last.Error, last.Summary), 200)))
+	case last.HeadSHA != snap.Head:
+		rec.Review = autoReviewStale
+		return stopAt(autoBlockReviewStale, fmt.Sprintf("round %d reviewed head %s; the delivery pins %s", last.Round, shortSHA(last.HeadSHA), shortSHA(snap.Head)))
+	case last.BaseSHA != snap.Base:
+		// The review diffs against the task's base as alice-core chooses
+		// it, which is the local target branch when that is ahead of the
+		// remote one. The pull request delivers against the remote one, so
+		// it would carry commits the review never saw.
+		rec.Review = autoReviewBaseDiffers
+		return stopAt(autoBlockReviewBase, fmt.Sprintf("round %d reviewed %s..%s, but the pull request delivers %s..%s against %s/%s; the local %s is probably ahead of the remote",
+			last.Round, shortSHA(last.BaseSHA), shortSHA(last.HeadSHA), shortSHA(snap.Base), shortSHA(snap.Head), snap.Remote, snap.Target, snap.Target))
+	}
+	rec.Review = autoReviewStale
+	return stopAt(autoBlockReviewStale, fmt.Sprintf("round %d passed this version but no longer holds: it expired, or the checkout, checks or acceptance evidence changed since", last.Round))
 }
 
 // ── remote ──────────────────────────────────────────────────────────────────

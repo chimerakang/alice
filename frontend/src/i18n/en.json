@@ -1309,7 +1309,12 @@
         "passed": "passed",
         "rejected": "not passed for this version",
         "error": "error",
-        "unavailable": "not available"
+        "unavailable": "not available",
+        "pending": "in progress",
+        "off": "not turned on for this project",
+        "stale": "does not cover this version",
+        "base_mismatch": "reviewed against a different base",
+        "not_applicable": "not needed (no change to land)"
       },
       "ci_state": {
         "none": "not yet",

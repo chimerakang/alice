@@ -11,6 +11,8 @@ Ship 任務進入待審（`review_ready`）後，自動交付可以代替擁有�
 
 任何一項無法確認都會停止，記錄原因，交給人工處理。程式在 `internal/app/fleet_autodeliver.go`。
 
+> **目前狀態：尚不會自動合併任何任務。** 獨立審查（#304）已在 main 上，自動交付直接使用它；但權限隔離的檢查（#208，`FleetContainmentPassed`）尚未實作，所以每個任務都會停在 `containment_unverified`。這是預期行為。
+
 ## 啟用（預設關閉）
 
 需要**兩層**都開啟：
@@ -47,6 +49,7 @@ PUT /api/fleet/projects/{id}/auto-delivery
 | `auto_delivery_required_checks` | 以逗號分隔的必要 CI 名稱。留空則使用 GitHub 標記為 required 的檢查；兩者都沒有時視為「無法判定」，不會合併 |
 | `auto_delivery_blocked_paths` | 額外的禁止路徑樣式 |
 | `issue_auto_close` | 既有設定（#213）。`true` 才會在合併後關閉 issue |
+| `ai_review` | #304 的設定（見 [FLEET_REVIEW.md](FLEET_REVIEW.md)）。必須是 `on`：有變更的任務只有在獨立審查通過該版本後才會開 PR 或合併 |
 
 既有政策保持不變：`local-only` 專案一律維持人工快轉合併；`direct-pr`、`no-mistakes` 的信任模式照舊在待審時開 PR，自動交付只沿用、核對這個 PR。只有任務沒有 PR 紀錄時，自動交付才會在通過所有檢查與再次核對後自己開 PR，開之前一定先查詢是否已有相同分支的 PR。
 
@@ -63,7 +66,11 @@ PUT /api/fleet/projects/{id}/auto-delivery
 | `evidence_not_verifiable` | 證據無法由機器對固定版本確認（見下） |
 | `worktree_dirty` / `out_of_scope` | 有未提交的變更，或觸及禁止路徑／#209 判定超出範圍 |
 | `containment_unverified` | 無法證明任務執行時有權限隔離（#208） |
-| `review_not_passed` | #304 審查未接上、回傳錯誤、未通過，或審查的不是這個 base/head |
+| `review_pending`（等待） | 專案已開啟 AI 審查，但這個版本的審查還沒跑完 |
+| `review_off` | 專案未開啟 AI 審查（binding `ai_review` 不是 `on`）；沒有審查就不會自動合併 |
+| `review_not_passed` | 審查未接上、回傳錯誤，或最新一輪不是通過（要求修改、需人工、錯誤） |
+| `review_stale` | 通過的那一輪審查的 head 不是要交付的版本，或已過期、工作樹／驗證／驗收證據在審查後有變動 |
+| `review_base_mismatch` | 審查與 PR 的比較基準不同（見「base 的定義」） |
 | `head_changed` / `pr_mismatch` / `pr_closed` | 版本在固定後變動、PR 目標或 head 不符、PR 被關閉 |
 | `ci_pending`（等待）/ `ci_failed` / `ci_unknown` | 必要 CI 還在跑、失敗，或無法判定 |
 | `forge_error` / `merge_unconfirmed` / `write_back_failed` | GitHub 異常、無法確認合併落點、回寫 issue 失敗（會重試） |
@@ -79,6 +86,8 @@ PUT /api/fleet/projects/{id}/auto-delivery
 ## 零變更的研究任務
 
 沒有任何檔案變更的 Ship 任務（Deliverer 停在「nothing to deliver」）在所有項目都通過機器驗證後，直接以證據結案：不建立空 commit、不開 PR，目標分支不變，再由 #213 回寫並依授權關閉 issue。
+
+這條路徑不要求獨立審查（審查狀態顯示 `not_applicable`）：審查保護的是開 PR 與合併，而這裡沒有任何變更會落到目標分支；#304 也只審查 `review_ready` 的任務，不會替停在 `needs_decision` 的零變更任務產生審查紀錄。權限隔離（#208）仍然必須通過。
 
 ## 單筆與 milestone 入口
 
@@ -105,17 +114,28 @@ PUT /api/fleet/projects/{id}/auto-delivery
 
 | 依賴 | 介面 | 未接上時 |
 |---|---|---|
-| #304 獨立審查 | `*FleetService` 的 `FleetReviewPassed(ctx, taskID, baseSHA, headSHA string) (bool, error)`，以動態介面斷言呼叫，本檔不定義此方法 | 阻擋（`review_not_passed`，審查狀態 `unavailable`） |
-| #208 權限隔離 | 選用介面 `FleetContainmentPassed(ctx, taskID, headSHA string) (bool, error)` | 阻擋（`containment_unverified`） |
+| #304 獨立審查（已在 main） | `FleetReviewGate`（`internal/app/fleet_review.go`）由 `*FleetService` 實作，經 `FleetReviewGateAllows` 以動態介面斷言呼叫；本功能不重複定義此方法 | 阻擋（`review_not_passed`，審查狀態 `unavailable`） |
+| #208 權限隔離（**尚未實作**） | 選用介面 `FleetContainmentPassed(ctx, taskID, headSHA string) (bool, error)` | 阻擋（`containment_unverified`）。main 上目前沒有實作，因此現在不會有任務被自動合併 |
 | #209 變更範圍 | 選用介面 `FleetScopeVerified(ctx, taskID, baseSHA, headSHA string) (bool, error)` | 只套用禁止路徑規則 |
-| alice-core#75 CI 檢查 | `autoDeliveryForge.Checks`，目前以 `gh pr checks` 實作，可替換 | 無可靠檢查即不合併 |
+| alice-core#75 CI 檢查 | `autoDeliveryForge.Checks`，由本套件自己的 `gh pr checks` 實作（`internal/app/fleet_autodeliver_gh.go`），可替換 | 無可靠檢查即不合併 |
+
+CI 狀態目前由本套件自己讀取。alice-core#75 在 alice-core 另外做了一份（`Forge.PullRequestChecks`），已在本機合併但尚未發布；之後可以在升級 alice-core 時改用共用的實作，這次沒有更動 `go.mod`。
+
+## base 的定義
+
+審查與交付必須對同一組 base/head 有共識，`FleetReviewPassed` 只對完全相同的 base/head 回答通過。
+
+- **交付的 base**：先 fetch `<remote>/<target>`，再取它與任務 HEAD 的 merge-base。這是 PR 實際帶進目標分支的變更起點，所以以它為準。
+- **審查的 base**：`Commander.TaskDiff` 的 base。alice-core 會先以任務自己固定的目標分支（`task.TargetBranch`）取代專案預設分支，再由 `chooseBase` 在本機分支與遠端追蹤分支之間選一個。
+
+因此目標分支不是專案預設分支時（例如專案預設已改成 `main`，而批次固定在 `develop`），兩邊仍讀同一個分支，base 一致（有整合測試）。唯一會不一致的情況是**本機目標分支領先遠端**：任務從擁有者尚未推送的提交分出，審查以本機分支為基準，PR 卻會連同那些未經審查的提交一起合併。這時自動交付停在 `review_base_mismatch`，並寫明兩個 base。處理方式是推送本機目標分支（或移除未推送的提交）；推送後兩邊自然一致，原本通過的那一輪審查仍然有效，不需重審。審查端的程式沒有修改。
 
 ## 尚需整合驗證的前置條件
 
 以下項目在本工作樹內只以測試替身與模擬遠端（bare repository）驗證，尚未在真實環境驗證：
 
-1. #304 合併後，`*FleetService` 提供 `FleetReviewPassed`，並確認它對 base/head 的定義與此處一致（base = 目標分支與 head 的 merge-base）。
-2. #208 提供 `FleetContainmentPassed`；在它上線前，自動交付**一定**停在 `containment_unverified`，不會合併。
+1. #304 已整合：自動交付直接呼叫真正的 `FleetReviewPassed`，整合測試以 #304 自己的審查紀錄驗證「通過即放行、過期／關閉／要求修改／未接上即阻擋」，以及 base 的一致性。只有審查模型（LLM）的回答是替身。尚未在真實環境跑過真正的審查會話加自動交付。
+2. #208 提供 `FleetContainmentPassed`。在它上線前，自動交付**一定**停在 `containment_unverified`，不會合併任何任務。測試中這一項是唯一的替身。
 3. #209 提供 `FleetScopeVerified`（選用）與其交付排除路徑設定。
-4. alice-core#75 發布後，把 `autoDeliveryForge.Checks` 換成 alice-core 的檢查 API，並在真實 repo 驗證 `gh pr checks --required` 與 `gh pr merge --match-head-commit` 的行為，以及分支保護的必要檢查設定。
-5. 以真實測試專案（非正式專案）跑完整流程：設定 `auto_delivery_branch`、單筆與 milestone 各一次，確認 GitHub 上的 PR、合併落點與 issue 留言、結案。
+4. alice-core#75 的 `Forge.PullRequestChecks` 發布後，把 `autoDeliveryForge.Checks` 換成共用實作，並在真實 repo 驗證 `gh pr checks --required` 與 `gh pr merge --match-head-commit` 的行為，以及分支保護的必要檢查設定。
+5. 以真實測試專案（非正式專案）跑完整流程：開啟 `ai_review`、設定 `auto_delivery_branch`，單筆與 milestone 各一次，確認 GitHub 上的 PR、合併落點與 issue 留言、結案。

@@ -1308,7 +1308,12 @@
         "passed": "通過",
         "rejected": "此版本未通過",
         "error": "錯誤",
-        "unavailable": "無法使用"
+        "unavailable": "無法使用",
+        "pending": "審查中",
+        "off": "專案未開啟",
+        "stale": "不涵蓋此版本",
+        "base_mismatch": "比較基準不同",
+        "not_applicable": "不需要（無變更需落地）"
       },
       "ci_state": {
         "none": "尚未檢查",

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/chimerakang/alice-core/fleet"
 )
@@ -420,7 +422,7 @@ func TestAutoDeliveryRefusals(t *testing.T) {
 		}, stage: autoStageBlocked, code: autoBlockReview},
 		{name: "containment unproven", setup: func(e *autoEnv, _ string) { e.gates.contained = false },
 			stage: autoStageBlocked, code: autoBlockContainment},
-		{name: "containment interface missing", setup: func(e *autoEnv, _ string) { e.ad.Gates = struct{ fleetReviewGate }{e.gates} },
+		{name: "containment interface missing", setup: func(e *autoEnv, _ string) { e.ad.Gates = struct{ FleetReviewGate }{e.gates} },
 			stage: autoStageBlocked, code: autoBlockContainment},
 		{name: "CI failed", setup: func(e *autoEnv, _ string) { e.forge.ci = autoCIResult{State: autoCIFailed, Failed: []string{"lint"}} },
 			stage: autoStageBlocked, code: autoBlockCIFailed},
@@ -749,5 +751,237 @@ func TestAutoDeliverySweep(t *testing.T) {
 	e.ad.Sweep(context.Background())
 	if rec, _, _ := e.ad.Record(context.Background(), id); rec.Stage != autoStageClosed || e.task(id).Status != fleet.StatusDone {
 		t.Fatalf("record = %+v", rec)
+	}
+}
+
+// ── the real review gate (#304) ─────────────────────────────────────────────
+
+// realReviewGates is the fleet itself, so FleetReviewPassed is #304's own,
+// with only the containment answer (#208, not built yet) stood in.
+type realReviewGates struct{ *FleetService }
+
+func (realReviewGates) FleetContainmentPassed(context.Context, string, string) (bool, error) {
+	return true, nil
+}
+
+// useRealReview turns the project's review on and lets the reviewer model
+// (not the gate) answer pass for every acceptance item of issue.
+func (e *autoEnv) useRealReview(issue int, verdict string) *fakeReviewer {
+	e.t.Helper()
+	if _, err := e.svc.SetProjectReview(context.Background(), fleetActor(42), e.project.ID, true); err != nil {
+		e.t.Fatal(err)
+	}
+	var ids []string
+	for _, it := range e.host.issues[issue].Checklist {
+		ids = append(ids, it.ID)
+	}
+	reviewer := &fakeReviewer{replies: []func(fleetReviewRequest, fleetReviewBinding) (fleetReviewerResult, error){
+		func(_ fleetReviewRequest, b fleetReviewBinding) (fleetReviewerResult, error) {
+			v := fleetReviewVerdict{TaskID: b.Task, BaseSHA: b.Base, HeadSHA: b.Head, TreeSHA: b.Tree, Verdict: verdict,
+				Summary: "reviewed", Findings: []fleetReviewFinding{}}
+			result := fleetCheckMet
+			if verdict != fleetVerdictPass {
+				result = fleetCheckNotMet
+				v.Findings = []fleetReviewFinding{blockingFinding}
+			}
+			for _, id := range ids {
+				v.Checks = append(v.Checks, fleetReviewCheck{Item: id, Result: result, Evidence: "out.txt is written"})
+			}
+			raw, _ := json.Marshal(v)
+			return fleetReviewerResult{Text: "```fleet-review\n" + string(raw) + "\n```\n", Model: "fake"}, nil
+		}}}
+	e.svc.Review.reviewer = reviewer
+	e.svc.Review.settleFor = 50 * time.Millisecond
+	e.svc.Review.rework = func(context.Context, string, string) error { return nil }
+	e.ad.Gates = realReviewGates{e.svc}
+	return reviewer
+}
+
+func (e *autoEnv) reviewOnce(id string) {
+	e.t.Helper()
+	if err := e.svc.Review.Process(context.Background(), id); err != nil {
+		e.t.Fatalf("review: %v", err)
+	}
+}
+
+// A passed round from #304's own store lets the task through; before it,
+// the task waits for the review with a clear reason; a commit after it
+// makes the review stale and stops delivery.
+func TestAutoDeliveryRealReviewGate(t *testing.T) {
+	e := newAutoEnv(t, `"test -f out.txt"`)
+	id := e.shipTask(500)
+	reviewer := e.useRealReview(500, fleetVerdictPass)
+
+	rec := e.step(id)
+	wantStop(t, rec, autoStageWaiting, autoWaitReview)
+	if rec.Review != autoReviewPending || e.forge.merges != 0 {
+		t.Fatalf("before any round: %+v", rec)
+	}
+
+	e.reviewOnce(id)
+	if reviewer.count() != 1 {
+		t.Fatalf("reviewer sessions = %d", reviewer.count())
+	}
+	rounds, _ := e.svc.Review.store.list(context.Background(), id)
+	if len(rounds) != 1 || rounds[0].Status != fleetReviewPassed {
+		t.Fatalf("rounds = %+v", rounds)
+	}
+	if passed, err := e.svc.FleetReviewPassed(context.Background(), id, rounds[0].BaseSHA, rounds[0].HeadSHA); !passed || err != nil {
+		t.Fatalf("FleetReviewPassed = %v, %v", passed, err)
+	}
+	rec = e.step(id)
+	if rec.Stage != autoStageClosed || rec.Review != autoReviewPassed || rec.BaseSHA != rounds[0].BaseSHA || rec.HeadSHA != rounds[0].HeadSHA {
+		t.Fatalf("record = %+v; round base %s head %s", rec, rounds[0].BaseSHA, rounds[0].HeadSHA)
+	}
+	if e.forge.merges != 1 || !e.remoteDevelopHas(rec.HeadSHA) {
+		t.Fatal("the reviewed head must land on develop")
+	}
+}
+
+func TestAutoDeliveryRealReviewStaleMissingAndRejected(t *testing.T) {
+	t.Run("stale after a later commit", func(t *testing.T) {
+		e := newAutoEnv(t, `"test -f out.txt"`)
+		id := e.shipTask(510)
+		e.useRealReview(510, fleetVerdictPass)
+		e.reviewOnce(id)
+		task := e.task(id)
+		if err := os.WriteFile(filepath.Join(task.WorktreePath, "out.txt"), []byte("changed after review\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitOut(t, task.WorktreePath, "commit", "-qam", "after review")
+		gitOut(t, task.WorktreePath, "push", "-q", "origin", task.Branch)
+		rec := e.step(id)
+		wantStop(t, rec, autoStageBlocked, autoBlockReviewStale)
+		if e.forge.merges != 0 || e.task(id).Status != fleet.StatusReviewReady {
+			t.Fatal("an unreviewed version must not merge")
+		}
+	})
+	t.Run("review turned off", func(t *testing.T) {
+		e := newAutoEnv(t, `"test -f out.txt"`)
+		id := e.shipTask(511)
+		e.useRealReview(511, fleetVerdictPass)
+		e.reviewOnce(id)
+		if _, err := e.svc.SetProjectReview(context.Background(), fleetActor(42), e.project.ID, false); err != nil {
+			t.Fatal(err)
+		}
+		rec := e.step(id)
+		wantStop(t, rec, autoStageBlocked, autoBlockReviewOff)
+		if e.forge.merges != 0 {
+			t.Fatal("merged without the review")
+		}
+	})
+	t.Run("changes requested", func(t *testing.T) {
+		e := newAutoEnv(t, `"test -f out.txt"`)
+		id := e.shipTask(512)
+		e.useRealReview(512, fleetVerdictChanges)
+		e.reviewOnce(id)
+		rec := e.step(id)
+		if rec.Code != autoBlockReview && rec.Code != autoBlockNotReady {
+			t.Fatalf("record = %+v", rec)
+		}
+		if e.forge.merges != 0 || len(e.host.closed) != 0 {
+			t.Fatal("a rejected review must not merge or close")
+		}
+	})
+	t.Run("missing review service", func(t *testing.T) {
+		e := newAutoEnv(t, `"test -f out.txt"`)
+		id := e.shipTask(513)
+		e.useRealReview(513, fleetVerdictPass)
+		e.svc.Review = nil
+		rec := e.step(id)
+		wantStop(t, rec, autoStageBlocked, autoBlockReview)
+		if rec.Review != autoReviewUnavailable {
+			t.Fatalf("review = %q", rec.Review)
+		}
+	})
+}
+
+// The task's target is not the project's default branch: a batch pinned to
+// develop after the project default moved to main. The review and the
+// delivery still agree on the base, because both read the task's own
+// target.
+func TestAutoDeliveryRealReviewTargetIsNotProjectDefault(t *testing.T) {
+	e := newAutoEnv(t, `"test -f out.txt"`)
+	ctx := context.Background()
+	id := e.shipTask(520)
+	if got := e.task(id).TargetBranch; got != "develop" {
+		t.Fatalf("task target = %q", got)
+	}
+	if _, err := e.svc.Commander.UpdateProject(ctx, fleetActor(42), e.project.ID, "default to main", func(p *fleet.Project) error {
+		p.DefaultBranch = "main"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// main moves on, so a base read from main would differ.
+	repo := e.project.RepoPath
+	gitOut(t, repo, "checkout", "-q", "main")
+	if err := os.WriteFile(filepath.Join(repo, "main-only.txt"), []byte("m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitOut(t, repo, "add", "main-only.txt")
+	gitOut(t, repo, "commit", "-qm", "main moves")
+	gitOut(t, repo, "push", "-q", "origin", "main")
+
+	batch, err := e.svc.Milestones.Create(ctx, milestoneBatch{ProjectID: e.project.ID, Milestone: 11, MilestoneTitle: "M11",
+		TargetBranch: "develop", Status: batchActive, EntryIssue: 520, CreatedBy: "42"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.Milestones.saveItem(ctx, batch.ID, milestoneItem{Issue: 520, Title: "x", State: itemAttention, TaskID: id}); err != nil {
+		t.Fatal(err)
+	}
+	e.useRealReview(520, fleetVerdictPass)
+	e.reviewOnce(id)
+	recs, err := e.ad.StepBatch(ctx, batch.ID)
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("StepBatch: %v %v", recs, err)
+	}
+	if recs[0].Stage != autoStageClosed || recs[0].Review != autoReviewPassed {
+		t.Fatalf("record = %+v", recs[0])
+	}
+	if !e.remoteDevelopHas(recs[0].HeadSHA) {
+		t.Fatal("must land on the batch's develop, not main")
+	}
+}
+
+// The local target branch is ahead of the remote one: the task forks from
+// the owner's unpushed commit, the review diffs against it, but the pull
+// request would carry that commit too. Delivery stops and says why.
+func TestAutoDeliveryRealReviewBaseMismatchIsExplained(t *testing.T) {
+	e := newAutoEnv(t, `"test -f out.txt"`)
+	repo := e.project.RepoPath
+	gitOut(t, repo, "checkout", "-q", "develop")
+	if err := os.WriteFile(filepath.Join(repo, "unpushed.txt"), []byte("u\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitOut(t, repo, "add", "unpushed.txt")
+	gitOut(t, repo, "commit", "-qm", "owner's unpushed commit")
+	gitOut(t, repo, "checkout", "-q", "main")
+	id := e.shipTask(530)
+	e.useRealReview(530, fleetVerdictPass)
+	e.reviewOnce(id)
+	rounds, _ := e.svc.Review.store.list(context.Background(), id)
+	if len(rounds) != 1 || rounds[0].Status != fleetReviewPassed {
+		t.Fatalf("rounds = %+v", rounds)
+	}
+	rec := e.step(id)
+	wantStop(t, rec, autoStageBlocked, autoBlockReviewBase)
+	if rec.Review != autoReviewBaseDiffers || rec.BaseSHA == rounds[0].BaseSHA || !strings.Contains(rec.Detail, "origin/develop") {
+		t.Fatalf("record = %+v, round base %s", rec, rounds[0].BaseSHA)
+	}
+	if e.forge.merges != 0 {
+		t.Fatal("must not merge commits the review never saw")
+	}
+	d := e.get("/api/fleet/tasks/" + id + "/auto-delivery")
+	if h, _ := d["handoff"].(map[string]any)["en"].(string); !strings.Contains(h, "Push the local target branch") {
+		t.Fatalf("handoff = %v", d["handoff"])
+	}
+
+	// Pushing the local target makes both read the same base: the passed
+	// round now holds, without another review.
+	gitOut(t, repo, "push", "-q", "origin", "develop")
+	if rec := e.step(id); rec.Stage != autoStageClosed {
+		t.Fatalf("after push: %+v", rec)
 	}
 }
