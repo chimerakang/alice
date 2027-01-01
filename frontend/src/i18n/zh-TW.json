@@ -1037,7 +1037,8 @@
       "checks_of_run": "第 {{run}} 輪的驗收項目",
       "checks_previous": "上一輪（第 {{run}} 輪）的結果，不是本輪",
       "stop": "停止原因",
-      "note": "Agent 交付說明",
+      "fleet_verification": "Fleet 驗證（代理完成後由 Fleet 另行執行）",
+      "note": "Agent 自述（Fleet 未驗證）",
       "note_missing": "Agent 沒有留下交付說明。",
       "changes": "變更 {{files}} 個檔案，+{{ins}} −{{del}}",
       "completed": "已完成",
@@ -1342,7 +1343,10 @@
         "not_executable": "無執行權限",
         "version_mismatch": "版本不符",
         "timeout": "探測逾時"
-      }
+      },
+      "at_dispatch": "派工當時（{{time}}）",
+      "now": "目前",
+      "env_received": "{{purpose}} 實際取得的變數：{{names}}（僅名稱）"
     }
   }
 }

@@ -190,6 +190,9 @@ func fleetErrorStatus(err error) (int, string) {
 		return http.StatusConflict, "action_unavailable"
 	case errors.Is(err, errAcceptConflict):
 		return http.StatusConflict, "acceptance"
+	case errors.Is(err, fleet.ErrChecksPending), errors.Is(err, fleet.ErrChecksFailed):
+		// Minimal mapping so approve/merge is not a 500; wording is #305.
+		return http.StatusConflict, "checks_not_passed"
 	case errors.Is(err, errFleetToolsUnavailable):
 		return http.StatusConflict, "tools_unavailable"
 	case errors.Is(err, errAcceptInvalid), errors.Is(err, errFleetBadRequest),

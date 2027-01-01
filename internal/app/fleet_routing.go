@@ -355,7 +355,8 @@ func fleetCommanderDispatch(ctx context.Context, svc *FleetService, actor fleet.
 	if len(confirm) > 0 {
 		opts = confirm[0]
 	}
-	if err := svc.toolsGate(ctx, req.ProjectID); err != nil {
+	toolReport, err := svc.toolsGate(ctx, req.ProjectID)
+	if err != nil {
 		return fleet.Task{}, err
 	}
 	req.Model = strings.TrimSpace(req.Model)
@@ -374,6 +375,9 @@ func fleetCommanderDispatch(ctx context.Context, svc *FleetService, actor fleet.
 	task, err := svc.DispatchIssueWith(ctx, actor, req, opts)
 	if err != nil {
 		return task, err
+	}
+	if toolReport != nil {
+		svc.recordEvent(ctx, task.ID, fleetEventToolsChecked, nonNilToolReport(*toolReport))
 	}
 	// A rerouted task may have dropped the model chosen for it.
 	if choice != nil && task.Model == choice.Model {

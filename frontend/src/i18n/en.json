@@ -1038,7 +1038,8 @@
       "checks_of_run": "Checks of run {{run}}",
       "checks_previous": "Previous run (run {{run}}) — not this run",
       "stop": "Stopped",
-      "note": "Agent delivery note",
+      "fleet_verification": "Fleet verification (run by Fleet after the agent finished)",
+      "note": "Agent's own report (not verified by Fleet)",
       "note_missing": "The agent left no delivery note.",
       "changes": "{{files}} file(s) changed, +{{ins}} −{{del}}",
       "completed": "Done",
@@ -1343,7 +1344,10 @@
         "not_executable": "Not executable",
         "version_mismatch": "Wrong version",
         "timeout": "Probe timed out"
-      }
+      },
+      "at_dispatch": "When dispatched ({{time}})",
+      "now": "Now",
+      "env_received": "{{purpose}} received variables: {{names}} (names only)"
     }
   }
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -185,11 +184,11 @@ func (wi *WebInterface) fleetProjectVerify(ctx context.Context, svc *FleetServic
 	steps := make([]verify.Step, 0, len(project.VerifyCommands))
 	var toolEnv []string
 	if cfg := svc.projectTools(project.ID); cfg.configured() {
-		report, err := svc.CheckProjectTools(ctx, project.ID)
+		env, err := svc.environmentFor(ctx, project, fleet.Task{}, toolBaseEnv())
 		if err != nil {
 			return nil, fleetBadRequest(err.Error())
 		}
-		toolEnv = effectiveToolEnv(os.Environ(), cfg, report)
+		toolEnv = env
 	}
 	for _, command := range project.VerifyCommands {
 		step := verify.Shell(command).WithTimeout(fleetVerifyStepTimeout)

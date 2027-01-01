@@ -62,7 +62,7 @@ func TestToolsKnownPathRecoversWhenPathLacksIt(t *testing.T) {
 		t.Fatalf("status = %+v", st)
 	}
 	// The agent and the verify commands get the directory on PATH.
-	env := effectiveToolEnv(bareEnv(), cfg, r)
+	env, _ := effectiveToolEnv(bareEnv(), cfg)
 	if !strings.HasPrefix(envValue(env, "PATH"), app+string(os.PathListSeparator)) {
 		t.Fatalf("PATH = %s", envValue(env, "PATH"))
 	}
@@ -233,13 +233,13 @@ func TestToolsGateLeavesUnconfiguredProjectsAlone(t *testing.T) {
 		"opt":  {Tools: []FleetToolSpec{{Name: "nonexistent-tool-xyz"}}},
 	}}}
 	ctx := context.Background()
-	if err := svc.toolsGate(ctx, "other"); err != nil {
+	if _, err := svc.toolsGate(ctx, "other"); err != nil {
 		t.Fatalf("unconfigured project refused: %v", err)
 	}
-	if err := svc.toolsGate(ctx, "opt"); err != nil {
+	if _, err := svc.toolsGate(ctx, "opt"); err != nil {
 		t.Fatalf("optional tool blocked dispatch: %v", err)
 	}
-	err := svc.toolsGate(ctx, "game")
+	_, err := svc.toolsGate(ctx, "game")
 	var te *fleetToolsError
 	if !errors.As(err, &te) || !errors.Is(err, errFleetToolsUnavailable) {
 		t.Fatalf("err = %v", err)
@@ -272,5 +272,54 @@ func TestCompareVersions(t *testing.T) {
 		if got := compareVersions(c.a, c.b); got != c.want {
 			t.Errorf("%s vs %s = %d", c.a, c.b, got)
 		}
+	}
+}
+
+// The documented macOS Godot setup against a real install. It is skipped on a
+// machine without Godot; it never reads or writes config.json.
+func TestToolsRealMacGodotManualSteps(t *testing.T) {
+	const godot = "/Applications/Godot.app/Contents/MacOS/godot"
+	if _, err := os.Stat(godot); err != nil {
+		t.Skip("Godot is not installed at " + godot)
+	}
+	ctx := context.Background()
+	// Step 1: a service PATH without Godot, no settings: the tool is invisible.
+	bare := []string{"PATH=/usr/bin:/bin"}
+	cfg := FleetProjectToolsConfig{
+		Env: map[string]string{"GODOT_SILENCE_ROOT_WARNING": "1"},
+		Tools: []FleetToolSpec{
+			{Name: "godot", Required: true, VersionPattern: `^(\d+\.\d+(?:\.\d+)?)`},
+			{Name: "timeout", Command: "gtimeout-not-installed-xyz"},
+		},
+	}
+	r, err := checkProjectTools(ctx, "game", cfg, bare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := statusOf(t, r, "godot"); st.Status != toolStatusNotFound || r.OK() {
+		t.Fatalf("step 1: %+v", st)
+	}
+	// Step 2: the declared path works, with its version and a helper warning.
+	cfg.Tools[0].KnownPaths = []string{godot}
+	cfg.Tools[0].MinVersion = "4.6"
+	r, _ = checkProjectTools(ctx, "game", cfg, bare)
+	st := statusOf(t, r, "godot")
+	if st.Status != toolStatusKnownPathOnly || st.Path != godot || !strings.HasPrefix(st.Version, "4.6") || !r.OK() {
+		t.Fatalf("step 2: %+v", st)
+	}
+	t.Logf("godot: %s at %s, version %s", st.Status, st.Path, st.Version)
+	if len(r.Warnings) != 1 || r.Warnings[0] != "timeout" {
+		t.Fatalf("step 4 warnings = %v", r.Warnings)
+	}
+	// Step 3: a newer minimum turns it into a version mismatch that blocks.
+	cfg.Tools[0].MinVersion = "9.0"
+	r, _ = checkProjectTools(ctx, "game", cfg, bare)
+	if st := statusOf(t, r, "godot"); st.Status != toolStatusVersionMismatch || r.OK() || st.Guidance == "" {
+		t.Fatalf("step 3: %+v", st)
+	}
+	// Step 5: nothing in the report carries an env value.
+	blob, _ := json.Marshal(r)
+	if strings.Contains(string(blob), "GODOT_SILENCE_ROOT_WARNING=") {
+		t.Fatalf("report shows an env entry: %s", blob)
 	}
 }

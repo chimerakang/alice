@@ -162,6 +162,10 @@ func (f fakeCoreForge) MergePullRequest(ctx context.Context, dir string, number 
 	return f.Merge(ctx, dir, number, pr.HeadSHA)
 }
 
+func (fakeCoreForge) PullRequestChecks(context.Context, string, int) ([]fleet.Check, error) {
+	return nil, nil
+}
+
 // autoIssueHost reads pull requests from the fake forge.
 type autoIssueHost struct {
 	*fakeIssueHost

@@ -154,6 +154,10 @@ export interface FleetToolReport {
   task_id?: string;
   /** Who ran the verification shown with a task: always Fleet, after the agent. */
   verification_source?: string;
+  /** What the check found when the task was dispatched, when recorded. */
+  snapshot?: FleetToolReport;
+  /** The variable names the agent and the verification received (no values). */
+  environments?: { for: string; applied: boolean; set: string[]; removed: string[] }[];
 }
 
 export const fleetApi = {

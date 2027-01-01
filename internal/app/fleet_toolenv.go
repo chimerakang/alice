@@ -14,6 +14,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/chimerakang/alice-core/client"
+	"github.com/chimerakang/alice-core/fleet"
 )
 
 // Per-project tool environment and pre-dispatch tool checks (issue #300).
@@ -607,18 +610,56 @@ func checkProjectTools(ctx context.Context, projectID string, cfg FleetProjectTo
 }
 
 // effectiveToolEnv is the environment for a project's agent and verify
-// commands: the checked environment plus the directory of every tool that was
-// only found at a known path.
-func effectiveToolEnv(baseEnv []string, cfg FleetProjectToolsConfig, report FleetToolReport) []string {
+// commands: base with the project's settings applied, and the directory of
+// every tool found only at a known path put in front of PATH. It resolves
+// tools without running them, so it is quick enough for every run. missing
+// names the required tools that cannot be found at all. A project with no
+// settings gets base back unchanged.
+func effectiveToolEnv(base []string, cfg FleetProjectToolsConfig) (env []string, missing []string) {
+	if !cfg.configured() {
+		return base, nil
+	}
+	checked := toolEnvironment(base, cfg, nil)
+	dirs := splitPathList(envValue(checked, "PATH"))
 	var extra []string
-	for _, t := range report.Tools {
-		if t.Status == toolStatusKnownPathOnly && t.Path != "" {
-			if d := filepath.Dir(t.Path); !toolListHas(extra, d) {
+	for _, spec := range cfg.Tools {
+		path, source, _, _ := resolveTool(spec.command(), dirs, spec.KnownPaths)
+		switch {
+		case path == "":
+			if spec.Required {
+				missing = append(missing, spec.label())
+			}
+		case source == "known_path":
+			if d := filepath.Dir(path); !toolListHas(extra, d) {
 				extra = append(extra, d)
 			}
 		}
 	}
-	return toolEnvironment(baseEnv, cfg, extra)
+	return toolEnvironment(base, cfg, extra), missing
+}
+
+// environmentFor is the fleet's EnvFunc: it gives a task's agent and its
+// verify commands the project's environment. base is the host environment
+// already cleaned for an agent; only what the project declares is added to
+// it, so nothing reaches the agent that did not before. Errors name tools
+// and settings, never values.
+func (f *FleetService) environmentFor(ctx context.Context, project fleet.Project, task fleet.Task, base []string) ([]string, error) {
+	return projectEnvironment(f.Config.ProjectTools, ctx, project, task, base)
+}
+
+func projectEnvironment(tools map[string]FleetProjectToolsConfig, _ context.Context, project fleet.Project, _ fleet.Task, base []string) ([]string, error) {
+	cfg := tools[project.ID]
+	if !cfg.configured() {
+		return base, nil
+	}
+	if err := cfg.validate(); err != nil {
+		return nil, fmt.Errorf("fleet.project_tools.%s is invalid: %w", project.ID, err)
+	}
+	env, missing := effectiveToolEnv(base, cfg)
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("required tools not found for project %s: %s", project.ID, strings.Join(missing, ", "))
+	}
+	return env, nil
 }
 
 func toolIdentity() string {
@@ -651,24 +692,32 @@ func (f *FleetService) projectTools(projectID string) FleetProjectToolsConfig {
 
 // CheckProjectTools runs the tool check for a project now.
 func (f *FleetService) CheckProjectTools(ctx context.Context, projectID string) (FleetToolReport, error) {
-	return checkProjectTools(ctx, projectID, f.projectTools(projectID), os.Environ())
+	return checkProjectTools(ctx, projectID, f.projectTools(projectID), toolBaseEnv())
 }
 
 // toolsGate refuses a dispatch when a required tool of the project is not
 // usable. A project with no tool settings is never held up, and neither is
 // one whose tools are all optional. The check is made afresh each time, so
 // fixing a tool and dispatching again is the retry.
-func (f *FleetService) toolsGate(ctx context.Context, projectID string) error {
+func (f *FleetService) toolsGate(ctx context.Context, projectID string) (*FleetToolReport, error) {
 	cfg := f.projectTools(projectID)
 	if !cfg.configured() {
-		return nil
+		return nil, nil
 	}
-	report, err := checkProjectTools(ctx, projectID, cfg, os.Environ())
+	report, err := checkProjectTools(ctx, projectID, cfg, toolBaseEnv())
 	if err != nil {
-		return fleetBadRequest(err.Error())
+		return nil, fleetBadRequest(err.Error())
 	}
 	if !report.OK() {
-		return &fleetToolsError{Report: report}
+		return nil, &fleetToolsError{Report: report}
 	}
-	return nil
+	return &report, nil
 }
+
+// fleetEventToolsChecked is the event recording what the tool check found
+// when a task was dispatched: names, paths, versions and statuses, no values.
+const fleetEventToolsChecked = "tools.checked"
+
+// toolBaseEnv is the environment a check starts from: the one an agent would
+// get without the project's settings.
+func toolBaseEnv() []string { return client.CLIEnv() }

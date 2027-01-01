@@ -77,10 +77,40 @@ Alice 因此不讀取任何 shell 設定檔，改由專案層級設定明確宣�
 3. 暫時把 `min_version` 改為 `9.0` 重啟：狀態為「版本不符」，派工被拒並附指引；改回後按「重新檢查」、再派工成功。
 4. 未安裝 `gtimeout` 時只顯示警告，派工照常。
 5. `curl localhost:8082/api/fleet/projects/<id>/tools` 的輸出中不應出現任何 `env` 的值。
+6. 派一個任務，其驗證命令為 `godot --version`：任務詳情應顯示派工當時的工具快照與 agent/verify 各自取得的變數名稱。
 
-## 目前限制
+## 實際執行路徑（alice-core v0.4.6）
 
-alice-core v0.4.5 的 Runner（agent）與 Verifier 自行建立子行程環境，沒有「依專案提供環境」的掛鉤。
-因此目前：派工前檢查與閘門、Dashboard、專案頁「試跑驗收」已使用專案環境；
-實際排程中的 agent 與 Verifier 行程**尚未**注入此環境，需要在 alice-core 加入
-`Runner.EnvFor(project)` / `Verifier.EnvFor(project)` 後，以 `effectiveToolEnv` 接上。
+`NewFleetService` 以 `fleet.NewEnvironments` 建立**單一**值，同時設給 `Runner.Environments` 與 `Verifier.Environments`
+（agent 與每一條驗證命令用同一份環境；同一輪 agent 結束後的驗證沿用該結果）。提供函式 `projectEnvironment`：
+
+- 沒有 `project_tools` 設定的專案：原樣回傳 alice-core 給的 base，不做任何改動。
+- 有設定：在 base（Alice 自己的環境，已由 alice-core 清掉巢狀偵測變數）上套用 `env`、`path_prepend`，
+  並把「只在 `known_paths` 找到」的工具所在目錄放在 PATH 最前。只加入專案明確宣告的名稱，不會讓 base 以外的變數進入 agent；
+  `${NAME}` 由 base 讀取，等於專案明確指名才會傳遞該變數。
+- 必要工具在執行時已找不到：不啟動 agent，任務失敗；錯誤訊息只含專案 ID 與工具名稱，不含任何變數值。設定本身不合法時同理（啟動時也會先驗證）。
+- 每次 agent 執行（含重試、續跑）都會呼叫一次；變更的 `config.json` 需重啟 Alice 後生效。
+- alice-core 會另外記錄 `environment.prepared` 事件（只有變數名稱），Alice 在派工時記錄 `tools.checked` 事件（工具名稱、路徑、版本、狀態）。
+
+注意：設了 Environments 之後，沒有 `project_tools` 的專案的驗證命令也會拿到 alice-core 清理後的環境（與 agent 相同），
+而不是未經清理的行程環境；不含 Claude Code 巢狀偵測變數，其他變數不變。
+
+## 任務詳情的顯示
+
+`GET /api/fleet/tasks/{id}/tools` 回傳：目前的探測結果（可「重新檢查」）、`snapshot`（派工當時的 `tools.checked` 記錄）、
+`environments`（該任務實際取得的變數名稱，來自 `environment.prepared`）與 `verification_source: "fleet"`。
+頁面分開顯示「派工當時」與「目前」。交付摘要分為「Fleet 驗證（代理完成後由 Fleet 另行執行）」與「Agent 自述（Fleet 未驗證）」兩段，
+Telegram 摘要同樣分開標示。
+
+## 設定檔如何受保護
+
+設定存放在 `config.json`，Alice 沒有任何 API 或 Dashboard 可以寫入它（`project_tools` 只被讀取），因此寫入權限由作業系統檔案權限決定，不是由 Alice 強制：
+- 啟動時若 `config.json` 對 group/other 可寫，Alice 記錄警告，請 `chmod 600`。
+- 啟動時驗證設定：拒絕相對/含 `..` 路徑、`PATH`、`LD_*`、`DYLD_*`、`BASH_ENV` 等環境變數覆寫；設定錯誤時 Alice 不啟動 Fleet。
+- 能改寫 `config.json` 的人本來就能改 Alice 的 token 與模型設定，這裡沒有比它更強的隔離。
+
+## 自動化測試
+
+`internal/app/fleet_toolenv_test.go`（檢查、版本、權限、逾時、隔離、遮蔽、驗證）、
+`fleet_toolenv_run_test.go`（以假 `godot` 與不含它的 PATH，跑完整的 agent 與驗證，兩者都能執行；沒有設定時兩者都看不到；必要工具消失時任務停止且不洩漏值；base 不被擴大）、
+`TestToolsRealMacGodotManualSteps`（本機有 `/Applications/Godot.app` 時以真的 Godot 4.6.1 走完下方手動步驟，否則略過）。

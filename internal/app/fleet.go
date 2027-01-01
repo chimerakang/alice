@@ -341,10 +341,16 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 	// The tracker still ticks checklist items; what the issue is told, and
 	// when it is closed, is FleetIssueSync's.
 	issues := &fleet.IssueTracker{Store: store, NoComments: true}
+	// One value on both, so the agent and its verify commands get the same
+	// environment; a project with no settings gets the base unchanged.
+	envs := fleet.NewEnvironments(func(ctx context.Context, p fleet.Project, t fleet.Task, base []string) ([]string, error) {
+		return projectEnvironment(cfg.ProjectTools, ctx, p, t, base)
+	})
+	runner.Environments = envs
 	sched := &fleet.Scheduler{
 		Store:              store,
 		Runner:             runner,
-		Verifier:           &fleet.Verifier{Store: store, ReportRoot: runner.ReportRoot, StepTimeout: verifyStepTimeout},
+		Verifier:           &fleet.Verifier{Store: store, ReportRoot: runner.ReportRoot, StepTimeout: verifyStepTimeout, Environments: envs},
 		Deliverer:          deliverer,
 		Issues:             issues,
 		MaxConcurrent:      cfg.MaxConcurrent,

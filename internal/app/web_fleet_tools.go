@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+
+	"github.com/chimerakang/alice-core/fleet"
 )
 
 // Endpoints behind the dashboard's tool panels (issue #300). They return
@@ -24,6 +26,12 @@ type fleetToolsTaskReply struct {
 	FleetToolReport
 	TaskID             string `json:"task_id"`
 	VerificationSource string `json:"verification_source"`
+	// Snapshot is what the check found when the task was dispatched, when
+	// one was recorded. The embedded report is the tools as they are now.
+	Snapshot *FleetToolReport `json:"snapshot,omitempty"`
+	// Environments are the variable names the agent and the verification
+	// actually received, from the environment.prepared events (no values).
+	Environments []json.RawMessage `json:"environments"`
 }
 
 func (wi *WebInterface) fleetToolsHandler(isCommand bool, h func(context.Context, *FleetService, *http.Request) (any, error)) http.HandlerFunc {
@@ -74,7 +82,22 @@ func (wi *WebInterface) fleetTaskToolReport(ctx context.Context, svc *FleetServi
 	if err != nil {
 		return nil, fleetBadRequest(err.Error())
 	}
-	return fleetToolsTaskReply{FleetToolReport: nonNilToolReport(report), TaskID: task.ID, VerificationSource: "fleet"}, nil
+	reply := fleetToolsTaskReply{FleetToolReport: nonNilToolReport(report), TaskID: task.ID, VerificationSource: "fleet", Environments: []json.RawMessage{}}
+	if ev, ok, err := svc.Store.LastEvent(ctx, task.ID, fleetEventToolsChecked); err == nil && ok {
+		var snap FleetToolReport
+		if json.Unmarshal(ev.Payload, &snap) == nil {
+			snap = nonNilToolReport(snap)
+			reply.Snapshot = &snap
+		}
+	}
+	if events, err := svc.Store.ListEvents(ctx, task.ID, 0, 1000); err == nil {
+		for _, ev := range events {
+			if ev.Type == fleet.EventEnvironment {
+				reply.Environments = append(reply.Environments, json.RawMessage(ev.Payload))
+			}
+		}
+	}
+	return reply, nil
 }
 
 // nonNilToolReport makes empty lists encode as [] so the page need not guard.
