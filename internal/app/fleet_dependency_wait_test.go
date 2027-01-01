@@ -682,6 +682,10 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns"
 func TestFleetWaitingTaskNeedsMergedWorkInTarget(t *testing.T) {
 	ctx := context.Background()
 	e := newDependencyEnv(t)
+	// The clone below commits; a CI runner has no git identity of its own.
+	for _, kv := range [][2]string{{"GIT_AUTHOR_NAME", "t"}, {"GIT_AUTHOR_EMAIL", "t@example.test"}, {"GIT_COMMITTER_NAME", "t"}, {"GIT_COMMITTER_EMAIL", "t@example.test"}} {
+		t.Setenv(kv[0], kv[1])
+	}
 	repo := e.project.RepoPath
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	run := newGitRunner(t, repo)
