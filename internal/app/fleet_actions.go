@@ -120,7 +120,7 @@ func fleetTaskActions(in fleetActionInput) fleetActionSet {
 	}
 
 	switch task.Status {
-	case fleetStatusWaiting:
+	case fleet.StatusHeld:
 		allow(fleetOpRecheck, fleetOpCancel)
 	case fleet.StatusQueued, fleet.StatusRunning, fleet.StatusVerifying:
 		allow(fleetOpCancel)

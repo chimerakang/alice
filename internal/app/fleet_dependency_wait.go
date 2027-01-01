@@ -2,9 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/rand"
-	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,42 +17,41 @@ import (
 // A ship task asked for while its issue still depends on others is kept, and
 // started once they are done (#312).
 //
-// It is a row of fleet_tasks with a status of alice's own. alice-core's
-// scheduler only picks up tasks that are "queued", so a waiting task runs no
-// agent, takes no slot and holds nothing else back. Becoming queued is one
-// guarded UPDATE: however many passes, events or batches see the
-// dependencies met, one of them moves the task. From there on the scheduler
-// applies the usual limits.
+// It is an alice-core task with status fleet.StatusHeld: it runs no agent,
+// takes no slot and holds nothing else back. What it waits on is in the
+// hold's data. alice decides when the wait is over; alice-core makes sure
+// only one of however many passes, events or batches that see it releases
+// the task. From there on the scheduler applies the usual limits.
 
-// fleetStatusWaiting is the status of a task waiting on its issue's
-// dependencies. alice-core does not know it; the API shows it as "queued"
-// with dependency_wait set (see fleetWireStatus).
-const fleetStatusWaiting fleet.Status = "waiting_dependency"
+// fleetEventCriteriaSeeded carries the acceptance items a task was released
+// with. alice-core stores it together with the release; the acceptance log,
+// which is alice's own, takes them from it (see recordReleasedCriteria).
+const fleetEventCriteriaSeeded = "acceptance.seeded"
 
-// Events of a waiting task, beside its status events.
+// Events of tasks that waited before alice-core had held tasks. They are
+// only read, for the history of those tasks.
 const (
-	// fleetEventDependencyWaiting records what the task waits on, when the
-	// wait begins and each time that changes.
-	fleetEventDependencyWaiting = "dependency.waiting"
-	// fleetEventDependencyReady records that nothing is left to wait on.
-	fleetEventDependencyReady = "dependency.ready"
+	legacyEventDependencyWaiting = "dependency.waiting"
+	legacyEventDependencyReady   = "dependency.ready"
 )
 
-// fleetLifecycleEvents are the events clients follow: alice-core's and the
-// dependency ones.
-var fleetLifecycleEvents = append(slices.Clone(fleet.LifecycleEvents), fleetEventDependencyWaiting, fleetEventDependencyReady)
+// fleetLifecycleEvents are the events clients follow.
+var fleetLifecycleEvents = append(slices.Clone(fleet.LifecycleEvents), legacyEventDependencyWaiting, legacyEventDependencyReady)
 
-// fleetWireStatus is the status clients are shown.
+// fleetDependencyActor releases and cancels waiting tasks on nobody's request.
+var fleetDependencyActor = fleet.Actor{ID: "alice", Via: "dependencies"}
+
+// fleetWireStatus is the status clients are shown: a held task is a queued
+// one with dependency_wait set.
 func fleetWireStatus(s fleet.Status) string {
-	if s == fleetStatusWaiting {
+	if s == fleet.StatusHeld {
 		return string(fleet.StatusQueued)
 	}
 	return string(s)
 }
 
-// dependencyWait is why a task is waiting.
+// dependencyWait is why a task is waiting. Its JSON is the hold's data.
 type dependencyWait struct {
-	TaskID    string            `json:"-"`
 	State     string            `json:"state"`
 	Blockers  []issueDependency `json:"blockers"`
 	Detail    string            `json:"detail,omitempty"`
@@ -83,200 +79,33 @@ func (w dependencyWait) reason() string {
 	return fmt.Sprintf("waiting on %s: %s", refs, w.State)
 }
 
-// same reports whether two checks came to the same answer. The wording of an
-// error may differ from one try to the next, so details do not count.
+// same reports whether two checks came to the same answer. The wording of a
+// read error may differ from one try to the next, so it does not count.
 func (w dependencyWait) same(o dependencyWait) bool {
-	return w.State == o.State && slices.EqualFunc(w.Blockers, o.Blockers, func(a, b issueDependency) bool {
-		return a.Issue == b.Issue && a.State == b.State
-	})
+	return w.State == o.State && (w.State == dependencyUnknown || w.Detail == o.Detail) &&
+		slices.EqualFunc(w.Blockers, o.Blockers, func(a, b issueDependency) bool {
+			return a.Issue == b.Issue && a.State == b.State && (a.State == dependencyUnknown || a.Detail == b.Detail)
+		})
 }
 
-// dependencyWaits stores the waiting tasks. Its writes go straight to
-// alice-core's tables, which the two share: alice-core has no way to create
-// a task in another status or to change one's goal.
-type dependencyWaits struct{ db *sql.DB }
-
-func newDependencyWaits(db *sql.DB) (*dependencyWaits, error) {
-	for _, stmt := range []string{
-		`CREATE TABLE IF NOT EXISTS fleet_dependency_waits (
-			task_id TEXT PRIMARY KEY,
-			state TEXT NOT NULL,
-			blockers TEXT NOT NULL DEFAULT '[]',
-			detail TEXT NOT NULL DEFAULT '',
-			created_at INTEGER NOT NULL,
-			checked_at INTEGER NOT NULL
-		)`,
-		// The same work asked for twice is one task, whoever asks.
-		`CREATE UNIQUE INDEX IF NOT EXISTS idx_fleet_tasks_waiting_issue
-			ON fleet_tasks (project_id, issue_number) WHERE status = '` + string(fleetStatusWaiting) + `'`,
-	} {
-		if _, err := db.Exec(stmt); err != nil {
-			return nil, fmt.Errorf("fleet dependency wait schema: %w", err)
-		}
+func (w dependencyWait) hold() (fleet.Hold, error) {
+	if w.Blockers == nil {
+		w.Blockers = []issueDependency{}
 	}
-	return &dependencyWaits{db: db}, nil
+	data, err := json.Marshal(w)
+	return fleet.Hold{Reason: w.reason(), Data: data}, err
 }
 
-func (s *dependencyWaits) tx(ctx context.Context, fn func(*sql.Tx) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
+// waitOf returns why a task is waiting; ok is false for any other task.
+func waitOf(task fleet.Task) (w dependencyWait, ok bool) {
+	if task.Status != fleet.StatusHeld || task.Hold == nil {
+		return dependencyWait{}, false
 	}
-	if err := fn(tx); err != nil {
-		_ = tx.Rollback()
-		return err
+	if err := json.Unmarshal(task.Hold.Data, &w); err != nil || w.State == "" {
+		w = dependencyWait{State: dependencyUnknown}
 	}
-	return tx.Commit()
-}
-
-func insertFleetEvent(ctx context.Context, tx *sql.Tx, taskID, kind string, payload any, now int64) error {
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO fleet_task_events (task_id, type, payload, created_at) VALUES (?,?,?,?)`,
-		taskID, kind, string(raw), now)
-	return err
-}
-
-// create stores a waiting task and returns its ID. It reports false when the
-// issue already has one.
-func (s *dependencyWaits) create(ctx context.Context, in fleet.NewTask, trust fleet.TrustMode, w dependencyWait) (string, bool, error) {
-	if in.Budget.CostUSD < 0 || in.Budget.Tokens < 0 || in.Budget.UnpricedTokens < 0 {
-		return "", false, fmt.Errorf("%w: a budget cannot be negative", fleet.ErrInvalidTask)
-	}
-	budget, err := json.Marshal(in.Budget)
-	if err != nil {
-		return "", false, err
-	}
-	blockers, err := json.Marshal(w.Blockers)
-	if err != nil {
-		return "", false, err
-	}
-	var raw [6]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", false, err
-	}
-	id, now, created := hex.EncodeToString(raw[:]), time.Now().UnixMilli(), false
-	err = s.tx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `INSERT INTO fleet_tasks
-			(id, project_id, shape, goal, source_kind, issue_number, trust_mode, model, priority,
-			 status, status_reason, created_at, updated_at, budget)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-			ON CONFLICT (project_id, issue_number) WHERE status = '`+string(fleetStatusWaiting)+`' DO NOTHING`,
-			id, in.ProjectID, string(fleet.ShapeShip), strings.TrimSpace(in.Goal), string(fleet.SourceIssue), in.Source.IssueNumber,
-			string(trust), strings.TrimSpace(in.Model), in.Priority, string(fleetStatusWaiting), w.reason(), now, now, string(budget))
-		if err != nil {
-			return err
-		}
-		if n, err := res.RowsAffected(); err != nil || n == 0 {
-			return err
-		}
-		created = true
-		if err := insertFleetEvent(ctx, tx, id, fleet.EventStatus, fleet.StatusChange{To: fleetStatusWaiting, Reason: w.reason()}, now); err != nil {
-			return err
-		}
-		if err := insertFleetEvent(ctx, tx, id, fleetEventDependencyWaiting, w, now); err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO fleet_dependency_waits (task_id, state, blockers, detail, created_at, checked_at) VALUES (?,?,?,?,?,?)`,
-			id, w.State, string(blockers), w.Detail, now, now)
-		return err
-	})
-	return id, created, err
-}
-
-func (s *dependencyWaits) get(ctx context.Context, taskID string) (dependencyWait, error) {
-	w := dependencyWait{TaskID: taskID}
-	var blockers string
-	var created, checked int64
-	err := s.db.QueryRowContext(ctx, `SELECT state, blockers, detail, created_at, checked_at FROM fleet_dependency_waits WHERE task_id = ?`, taskID).
-		Scan(&w.State, &blockers, &w.Detail, &created, &checked)
-	if err != nil {
-		return w, err
-	}
-	w.CreatedAt, w.CheckedAt = time.UnixMilli(created), time.UnixMilli(checked)
-	return w, json.Unmarshal([]byte(blockers), &w.Blockers)
-}
-
-// update records the result of a check that leaves the task waiting. The
-// task's history grows only when the answer changed.
-func (s *dependencyWaits) update(ctx context.Context, taskID string, w dependencyWait, changed bool) error {
-	blockers, err := json.Marshal(w.Blockers)
-	if err != nil {
-		return err
-	}
-	now := time.Now().UnixMilli()
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		// The guard keeps a slow check from writing over a task that was
-		// released or cancelled meanwhile.
-		res, err := tx.ExecContext(ctx, `UPDATE fleet_dependency_waits SET state = ?, blockers = ?, detail = ?, checked_at = ?
-			WHERE task_id = ? AND EXISTS (SELECT 1 FROM fleet_tasks WHERE id = ? AND status = ?)`,
-			w.State, string(blockers), w.Detail, now, taskID, taskID, string(fleetStatusWaiting))
-		if err != nil {
-			return err
-		}
-		if n, err := res.RowsAffected(); err != nil || n == 0 || !changed {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE fleet_tasks SET status_reason = ?, updated_at = ? WHERE id = ?`, w.reason(), now, taskID); err != nil {
-			return err
-		}
-		return insertFleetEvent(ctx, tx, taskID, fleetEventDependencyWaiting, w, now)
-	})
-}
-
-// leave moves a waiting task to another status. Only one caller gets true;
-// extra runs in the same transaction.
-func (s *dependencyWaits) leave(ctx context.Context, taskID string, change fleet.StatusChange, extra func(*sql.Tx, int64) error) (bool, error) {
-	now, moved := time.Now().UnixMilli(), false
-	var finished any
-	if change.To.IsTerminal() {
-		finished = now
-	}
-	err := s.tx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE fleet_tasks SET status = ?, status_reason = ?, updated_at = ?, finished_at = ? WHERE id = ? AND status = ?`,
-			string(change.To), change.Reason, now, finished, taskID, string(fleetStatusWaiting))
-		if err != nil {
-			return err
-		}
-		if n, err := res.RowsAffected(); err != nil || n == 0 {
-			return err
-		}
-		moved = true
-		if extra != nil {
-			if err := extra(tx, now); err != nil {
-				return err
-			}
-		}
-		change.From = fleetStatusWaiting
-		return insertFleetEvent(ctx, tx, taskID, fleet.EventStatus, change, now)
-	})
-	return moved && err == nil, err
-}
-
-// release makes the task an ordinary queued one, with the issue as it reads
-// now: it may have been edited while the task waited.
-func (s *dependencyWaits) release(ctx context.Context, task fleet.Task, goal string, issue *ghissue.IssueContext, criteria []acceptCriterion) (bool, error) {
-	return s.leave(ctx, task.ID, fleet.StatusChange{To: fleet.StatusQueued, Reason: "dependencies met"}, func(tx *sql.Tx, now int64) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE fleet_tasks SET goal = ? WHERE id = ?`, goal, task.ID); err != nil {
-			return err
-		}
-		if len(criteria) > 0 {
-			raw, err := json.Marshal(acceptCriteriaEntry{Version: 1, Source: "dispatch", Items: criteria})
-			if err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO fleet_acceptance_log (task_id, kind, run_no, actor, payload, created_at) VALUES (?,?,?,?,?,?)`,
-				task.ID, acceptKindCriteria, 0, "system", string(raw), now); err != nil {
-				return err
-			}
-		}
-		if err := insertFleetEvent(ctx, tx, task.ID, fleet.EventIssueLinked, issueLinkPayload(task.Source.IssueNumber, issue, criteria), now); err != nil {
-			return err
-		}
-		return insertFleetEvent(ctx, tx, task.ID, fleetEventDependencyReady, map[string]any{"detail": "dependencies met"}, now)
-	})
+	w.CreatedAt, w.CheckedAt = task.CreatedAt, task.Hold.CheckedAt
+	return w, true
 }
 
 func issueLinkPayload(number int, issue *ghissue.IssueContext, criteria []acceptCriterion) map[string]any {
@@ -291,7 +120,7 @@ func issueLinkPayload(number int, issue *ghissue.IssueContext, criteria []accept
 
 // waitingTask returns the issue's waiting task, if it has one.
 func (f *FleetService) waitingTask(ctx context.Context, projectID string, issue int) (fleet.Task, bool, error) {
-	tasks, err := f.Store.ListTasks(ctx, fleet.TaskFilter{ProjectID: projectID, Statuses: []fleet.Status{fleetStatusWaiting}})
+	tasks, err := f.Store.ListTasks(ctx, fleet.TaskFilter{ProjectID: projectID, Statuses: []fleet.Status{fleet.StatusHeld}})
 	if err != nil {
 		return fleet.Task{}, false, err
 	}
@@ -307,7 +136,7 @@ func (f *FleetService) waitingTask(ctx context.Context, projectID string, issue 
 // waiting with that task, after checking once more what it waits on. ok is
 // false when there is no such task.
 func (f *FleetService) reuseWaiting(ctx context.Context, req fleet.DispatchRequest, opts fleetDispatchOptions) (task fleet.Task, ok bool, err error) {
-	if req.Issue <= 0 || f.Waits == nil || (req.Shape != "" && req.Shape != fleet.ShapeShip) {
+	if req.Issue <= 0 || (req.Shape != "" && req.Shape != fleet.ShapeShip) {
 		return fleet.Task{}, false, nil
 	}
 	task, ok, err = f.waitingTask(ctx, req.ProjectID, req.Issue)
@@ -320,11 +149,8 @@ func (f *FleetService) reuseWaiting(ctx context.Context, req fleet.DispatchReque
 	switch {
 	case task.Status == fleet.StatusCancelled:
 		return fleet.Task{}, true, fmt.Errorf("%w: #%d", fleet.ErrIssueClosed, req.Issue)
-	case task.Status == fleetStatusWaiting && opts.NoWait:
-		w, err := f.Waits.get(ctx, task.ID)
-		if err != nil {
-			return fleet.Task{}, true, err
-		}
+	case task.Status == fleet.StatusHeld && opts.NoWait:
+		w, _ := waitOf(task)
 		return fleet.Task{}, true, &issueDependencyError{Issue: req.Issue, Waiting: dependencyIssues(w.Blockers)}
 	}
 	return task, true, nil
@@ -332,20 +158,31 @@ func (f *FleetService) reuseWaiting(ctx context.Context, req fleet.DispatchReque
 
 // waitOnDependencies stores the task a dispatch asked for, to be started
 // when what holds its issue back is done. Callers hold dispatchMu.
-func (f *FleetService) waitOnDependencies(ctx context.Context, project fleet.Project, in fleet.NewTask, unmet []issueDependency) (fleet.Task, error) {
+func (f *FleetService) waitOnDependencies(ctx context.Context, actor fleet.Actor, project fleet.Project, req fleet.HoldRequest, unmet []issueDependency) (fleet.Task, error) {
 	f.linkBlockers(ctx, project, unmet)
-	id, created, err := f.Waits.create(ctx, in, project.TrustMode, newDependencyWait(unmet))
+	hold, err := newDependencyWait(unmet).hold()
 	if err != nil {
-		return fleet.Task{}, fmt.Errorf("fleet: keep the task for #%d: %w", in.Source.IssueNumber, err)
+		return fleet.Task{}, err
 	}
-	if created {
-		return f.Store.GetTask(ctx, id)
+	req.Hold = hold
+	task, created, err := f.Commander.Hold(ctx, actor, req)
+	if err != nil {
+		return fleet.Task{}, fmt.Errorf("fleet: keep the task for #%d: %w", req.Task.Source.IssueNumber, err)
 	}
-	task, ok, err := f.waitingTask(ctx, in.ProjectID, in.Source.IssueNumber)
-	if err == nil && !ok {
-		err = fmt.Errorf("%w: #%d", fleet.ErrIssueBusy, in.Source.IssueNumber)
+	if !created && !isWaitingShip(task) {
+		// The issue was taken in the meantime, by a retry say. That task may
+		// be running already; it is not the one asked for.
+		return fleet.Task{}, issueBusyError(req.Task.Source.IssueNumber, task)
 	}
-	return task, err
+	return task, nil
+}
+
+func isWaitingShip(t fleet.Task) bool {
+	return t.Status == fleet.StatusHeld && t.Shape == fleet.ShapeShip
+}
+
+func issueBusyError(issue int, by fleet.Task) error {
+	return fmt.Errorf("%w: #%d is being handled by task %s (%s)", fleet.ErrIssueBusy, issue, by.ID, fleetWireStatus(by.Status))
 }
 
 // linkBlockers fills in the address of blockers GitHub did not give one for.
@@ -374,13 +211,10 @@ func (f *FleetService) RecheckWaiting(ctx context.Context, actor fleet.Actor, ta
 // waiting. It returns the task as it then stands.
 func (f *FleetService) recheckWaiting(ctx context.Context, taskID string, pass *dependencyPass) (fleet.Task, error) {
 	task, err := f.Store.GetTask(ctx, taskID)
-	if err != nil || task.Status != fleetStatusWaiting {
+	if err != nil || task.Status != fleet.StatusHeld {
 		return task, err
 	}
-	before, err := f.Waits.get(ctx, taskID)
-	if err != nil {
-		return task, err
-	}
+	before, _ := waitOf(task)
 	if pass == nil {
 		project, err := f.Store.GetProject(ctx, task.ProjectID)
 		if err != nil {
@@ -390,10 +224,21 @@ func (f *FleetService) recheckWaiting(ctx context.Context, taskID string, pass *
 	}
 	number := task.Source.IssueNumber
 	keep := func(w dependencyWait) (fleet.Task, error) {
-		if err := f.Waits.update(ctx, taskID, w, !w.same(before)); err != nil {
+		if w.same(before) {
+			w = before
+		}
+		hold, err := w.hold()
+		if err != nil {
 			return task, err
 		}
-		return f.Store.GetTask(ctx, taskID)
+		updated, err := f.Store.UpdateHold(ctx, taskID, hold)
+		if errors.Is(err, fleet.ErrNotHeld) {
+			// Released or cancelled while this check was reading.
+			return f.Store.GetTask(ctx, taskID)
+		} else if err != nil {
+			return task, err
+		}
+		return updated, nil
 	}
 
 	issue, err := f.issueFetcher().Fetch(ctx, pass.project.RepoPath, number)
@@ -406,14 +251,7 @@ func (f *FleetService) recheckWaiting(ctx context.Context, taskID string, pass *
 			Detail: fleetClip(firstLineOf(fmt.Sprintf("read issue #%d: %v", number, err)), 300)})
 	}
 	if strings.EqualFold(strings.TrimSpace(issue.State), "closed") {
-		reason := fmt.Sprintf("issue #%d was closed before the task started", number)
-		_, err := f.Waits.leave(ctx, taskID, fleet.StatusChange{To: fleet.StatusCancelled, Reason: reason, Requested: true}, func(tx *sql.Tx, now int64) error {
-			return insertFleetEvent(ctx, tx, taskID, fleet.EventReconciled, map[string]any{"to": fleet.StatusCancelled, "reason": reason}, now)
-		})
-		if err != nil {
-			return task, err
-		}
-		return f.Store.GetTask(ctx, taskID)
+		return f.cancelClosed(ctx, taskID, fmt.Sprintf("issue #%d was closed before the task started", number))
 	}
 	unmet := pass.unmet(ctx, number, issue.Body, true)
 	if ctx.Err() != nil {
@@ -427,29 +265,87 @@ func (f *FleetService) recheckWaiting(ctx context.Context, taskID string, pass *
 
 	f.dispatchMu.Lock()
 	defer f.dispatchMu.Unlock()
-	// An earlier task for the issue may have been retried meanwhile.
-	if other, busy, err := f.busyTask(ctx, task.ProjectID, number, taskID); err != nil {
+	if task, err = f.Store.GetTask(ctx, taskID); err != nil || task.Status != fleet.StatusHeld {
 		return task, err
-	} else if busy {
-		return keep(newDependencyWait([]issueDependency{{Issue: number, State: dependencyIssueBusy, Detail: other.ID,
-			URL: fleetIssueURL(ctx, pass.project, number)}}))
 	}
 	criteria := openCriteria(issue)
 	goal := f.Config.Questions.shipGoal(fleet.ShapeShip, fleetDispatchGoal(fleet.ShapeShip, acceptanceGoal(number, issue, criteria)))
-	released, err := f.Waits.release(ctx, task, goal, issue, criteria)
+	release := fleet.Release{Reason: "dependencies met", Goal: &goal, Events: []fleet.NewEvent{
+		{Type: fleet.EventIssueLinked, Payload: issueLinkPayload(number, issue, criteria)},
+	}}
+	if len(criteria) > 0 {
+		release.Events = append(release.Events, fleet.NewEvent{Type: fleetEventCriteriaSeeded,
+			Payload: acceptCriteriaEntry{Version: 1, Source: "dispatch", Items: criteria}})
+	}
+	// An earlier task for the issue may have been retried meanwhile. Asking
+	// first keeps refused releases out of the audit log; alice-core has the
+	// last word.
+	other, busy, err := f.busyTask(ctx, task.ProjectID, number, taskID)
 	if err != nil {
 		return task, err
 	}
-	if released {
-		f.Scheduler.Kick()
+	if !busy {
+		released, err := f.Commander.Release(ctx, fleetDependencyActor, taskID, release)
+		switch {
+		case err == nil:
+			if err := f.recordReleasedCriteria(ctx, taskID); err != nil {
+				// Whoever reads the acceptance state next tries again.
+				log.Printf("[fleet] record acceptance items of task %s: %v", taskID, err)
+			}
+			return released, nil
+		case errors.Is(err, fleet.ErrNotHeld):
+			return f.Store.GetTask(ctx, taskID)
+		case !errors.Is(err, fleet.ErrSourceBusy):
+			return task, err
+		}
+		if other, _, err = f.busyTask(ctx, task.ProjectID, number, taskID); err != nil {
+			return task, err
+		}
 	}
-	return f.Store.GetTask(ctx, taskID)
+	return keep(newDependencyWait([]issueDependency{{Issue: number, State: dependencyIssueBusy, Detail: other.ID,
+		URL: fleetIssueURL(ctx, pass.project, number)}}))
+}
+
+// cancelClosed ends a waiting task whose issue was closed, the way
+// alice-core's Reconciler ends the tasks it looks after.
+func (f *FleetService) cancelClosed(ctx context.Context, taskID, reason string) (fleet.Task, error) {
+	f.dispatchMu.Lock()
+	defer f.dispatchMu.Unlock()
+	task, err := f.Store.GetTask(ctx, taskID)
+	if err != nil || task.Status != fleet.StatusHeld {
+		return task, err
+	}
+	updated, err := f.Store.Transition(ctx, taskID, fleet.StatusCancelled, reason)
+	if err != nil {
+		return task, err
+	}
+	if _, err := f.Store.AppendEvent(context.WithoutCancel(ctx), taskID, fleet.EventReconciled, map[string]any{
+		"from": task.Status, "to": updated.Status, "reason": reason, "issue": task.Source.IssueNumber,
+	}); err != nil {
+		log.Printf("[fleet] record why task %s was cancelled: %v", taskID, err)
+	}
+	return updated, nil
+}
+
+// recordReleasedCriteria writes the acceptance items a task was released
+// with to the acceptance log, unless it has some. The release and its event
+// are one transaction and the insert is one statement, so they are recorded
+// once however often this runs, and not lost if alice stops in between.
+func (f *FleetService) recordReleasedCriteria(ctx context.Context, taskID string) error {
+	if f.Accept == nil {
+		return nil
+	}
+	ev, ok, err := f.Store.LastEvent(ctx, taskID, fleetEventCriteriaSeeded)
+	if err != nil || !ok {
+		return err
+	}
+	return f.Accept.seed(context.WithoutCancel(ctx), taskID, ev.Payload, ev.CreatedAt)
 }
 
 // busyTask returns an unfinished task handling the issue, other than except.
 func (f *FleetService) busyTask(ctx context.Context, projectID string, issue int, except string) (fleet.Task, bool, error) {
 	busy, err := f.Store.ListTasks(ctx, fleet.TaskFilter{ProjectID: projectID, Statuses: []fleet.Status{
-		fleetStatusWaiting, fleet.StatusQueued, fleet.StatusRunning, fleet.StatusVerifying, fleet.StatusReviewReady, fleet.StatusNeedsDecision,
+		fleet.StatusHeld, fleet.StatusQueued, fleet.StatusRunning, fleet.StatusVerifying, fleet.StatusReviewReady, fleet.StatusNeedsDecision,
 	}})
 	if err != nil {
 		return fleet.Task{}, false, err
@@ -462,45 +358,16 @@ func (f *FleetService) busyTask(ctx context.Context, projectID string, issue int
 	return fleet.Task{}, false, nil
 }
 
-// Cancel cancels a task. One still waiting on dependencies is not
-// alice-core's to cancel; the guarded change means it can no longer start.
-func (f *FleetService) Cancel(ctx context.Context, actor fleet.Actor, taskID, reason string) (fleet.Task, error) {
-	task, err := f.Store.GetTask(ctx, taskID)
-	if err != nil || task.Status != fleetStatusWaiting || strings.TrimSpace(actor.ID) == "" {
-		return f.Commander.Cancel(ctx, actor, taskID, reason)
-	}
-	if reason = strings.TrimSpace(reason); reason == "" {
-		reason = "cancelled by " + actor.ID
-	}
-	cancelled, err := f.Waits.leave(ctx, taskID, fleet.StatusChange{To: fleet.StatusCancelled, Reason: reason, Requested: true}, nil)
-	if err == nil && !cancelled {
-		// It was released a moment ago; cancel it as the task it now is.
-		return f.Commander.Cancel(ctx, actor, taskID, reason)
-	}
-	f.auditAction(ctx, actor, fleet.CmdCancel, task, taskID, reason, err)
-	if err != nil {
-		return task, err
-	}
-	return f.Store.GetTask(ctx, taskID)
-}
-
-// Digest is the fleet's digest, with waiting tasks counted as queued.
+// Digest is the fleet's digest, with waiting tasks counted as queued, which
+// is what clients are told they are.
 func (f *FleetService) Digest(ctx context.Context) (fleet.Digest, error) {
 	d, err := f.Commander.Digest(ctx)
 	if err != nil {
 		return d, err
 	}
-	waiting, err := f.Store.ListTasks(ctx, fleet.TaskFilter{Statuses: []fleet.Status{fleetStatusWaiting}})
-	if err != nil {
-		return d, err
-	}
-	for _, t := range waiting {
-		for i := range d.Projects {
-			if d.Projects[i].ProjectID == t.ProjectID {
-				d.Projects[i].Counts.Queued++
-				d.Totals.Queued++
-			}
-		}
+	d.Totals.Queued += d.Totals.Held
+	for i := range d.Projects {
+		d.Projects[i].Counts.Queued += d.Projects[i].Counts.Held
 	}
 	return d, nil
 }
@@ -510,7 +377,7 @@ func (f *FleetService) Digest(ctx context.Context) (fleet.Digest, error) {
 // recheckAllWaiting checks every waiting task once. Tasks of one project
 // share what is read.
 func (f *FleetService) recheckAllWaiting(ctx context.Context) {
-	tasks, err := f.Store.ListTasks(ctx, fleet.TaskFilter{Statuses: []fleet.Status{fleetStatusWaiting}, Order: fleet.QueueOrder})
+	tasks, err := f.Store.ListTasks(ctx, fleet.TaskFilter{Statuses: []fleet.Status{fleet.StatusHeld}, Order: fleet.QueueOrder})
 	if err != nil {
 		log.Printf("[fleet] list tasks waiting on dependencies: %v", err)
 		return
@@ -571,19 +438,4 @@ func (f *FleetService) runDependencyWaits(ctx context.Context) error {
 			}
 		}
 	}
-}
-
-// waitOf returns why a task is waiting; ok is false for any other task.
-func (f *FleetService) waitOf(ctx context.Context, task fleet.Task) (dependencyWait, bool) {
-	if task.Status != fleetStatusWaiting || f.Waits == nil {
-		return dependencyWait{}, false
-	}
-	w, err := f.Waits.get(ctx, task.ID)
-	if err != nil {
-		if !errors.Is(err, sql.ErrNoRows) {
-			log.Printf("[fleet] wait of task %s: %v", task.ID, err)
-		}
-		return dependencyWait{State: dependencyUnknown}, true
-	}
-	return w, true
 }

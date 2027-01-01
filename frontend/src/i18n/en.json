@@ -1269,6 +1269,7 @@
       "via_telegram": "Telegram",
       "via_web": "Web",
       "via_startup": "Startup",
+      "via_dependencies": "Dependency check",
       "ok": "OK",
       "refused": "Refused",
       "filter_project": "Filter by project",

@@ -1268,6 +1268,7 @@
       "via_telegram": "Telegram",
       "via_web": "網頁",
       "via_startup": "啟動程序",
+      "via_dependencies": "相依檢查",
       "ok": "成功",
       "refused": "被拒絕",
       "filter_project": "依專案篩選",

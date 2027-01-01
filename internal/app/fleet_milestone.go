@@ -495,7 +495,7 @@ func (m *milestoneBatches) classify(batch milestoneBatch, issue milestoneIssue, 
 		it.State, it.Reason = itemExcluded, reasonLabel
 	case task != nil:
 		switch task.Status {
-		case fleetStatusWaiting:
+		case fleet.StatusHeld:
 			// Dispatched on its own; it starts by itself and takes no slot
 			// until then. The batch must not queue the issue a second time.
 			it.State, it.Reason, it.Waiting = itemWaiting, reasonDependency, it.DependsOn

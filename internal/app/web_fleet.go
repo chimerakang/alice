@@ -499,13 +499,13 @@ func (wi *WebInterface) fleetListTasks(ctx context.Context, svc *FleetService, r
 	filter := fleet.TaskFilter{ProjectID: strings.TrimSpace(r.URL.Query().Get("project")), Limit: limit}
 	for _, s := range fleetListParam(r, "status") {
 		status := fleet.Status(s)
-		if !status.Valid() && status != fleetStatusWaiting {
+		if !status.Valid() {
 			return nil, fleetBadRequest("unknown status " + strconv.Quote(s))
 		}
 		filter.Statuses = append(filter.Statuses, status)
 		if status == fleet.StatusQueued {
 			// Clients see a waiting task as a queued one.
-			filter.Statuses = append(filter.Statuses, fleetStatusWaiting)
+			filter.Statuses = append(filter.Statuses, fleet.StatusHeld)
 		}
 	}
 	tasks, err := svc.Commander.ListTasks(ctx, filter)
@@ -521,7 +521,7 @@ func (wi *WebInterface) fleetListTasks(ctx context.Context, svc *FleetService, r
 		fleetAnnotateModel(ctx, svc, entry, t)
 		fleetActionsProto(entry, svc.TaskActionsForList(ctx, t))
 		fleetAnnotateSerialHold(ctx, svc.Store, entry, t)
-		fleetAnnotateDependencyWait(ctx, svc, entry, t)
+		fleetAnnotateDependencyWait(entry, t)
 		fleetAnnotateQuestion(ctx, svc, entry, t)
 		entry.StaleDays = int32(svc.Config.staleDays(t, now))
 		entry.EndedOutside = svc.endedOutside(ctx, t)
@@ -540,7 +540,7 @@ func (wi *WebInterface) fleetTaskReply(ctx context.Context, svc *FleetService, t
 	fleetAnnotateModel(ctx, svc, out, task)
 	fleetActionsProto(out, svc.TaskActions(ctx, task))
 	fleetAnnotateSerialHold(ctx, svc.Store, out, task)
-	fleetAnnotateDependencyWait(ctx, svc, out, task)
+	fleetAnnotateDependencyWait(out, task)
 	fleetAnnotateQuestion(ctx, svc, out, task)
 	out.StaleDays = int32(svc.Config.staleDays(task, time.Now()))
 	out.EndedOutside = svc.endedOutside(ctx, task)
@@ -1024,7 +1024,7 @@ func (wi *WebInterface) fleetTaskAction(ctx context.Context, svc *FleetService, 
 		if err := readFleetBody(r, &req); err != nil {
 			return nil, err
 		}
-		task, err = svc.Cancel(ctx, actor, id, strings.TrimSpace(req.Reason))
+		task, err = cmd.Cancel(ctx, actor, id, strings.TrimSpace(req.Reason))
 	case fleetOpRecheck:
 		task, err = svc.RecheckWaiting(ctx, actor, id)
 	case "retry":
@@ -1191,8 +1191,8 @@ func fleetAnnotateSerialHold(ctx context.Context, store *fleet.Store, entry *ali
 // fleetAnnotateDependencyWait says what a task kept for its issue's
 // dependencies waits on. Any other queued task has no such field, which is
 // how the two are told apart.
-func fleetAnnotateDependencyWait(ctx context.Context, svc *FleetService, entry *alicev1.FleetTask, task fleet.Task) {
-	wait, ok := svc.waitOf(ctx, task)
+func fleetAnnotateDependencyWait(entry *alicev1.FleetTask, task fleet.Task) {
+	wait, ok := waitOf(task)
 	if !ok {
 		return
 	}

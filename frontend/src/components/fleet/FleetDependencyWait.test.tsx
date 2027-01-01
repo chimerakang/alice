@@ -106,9 +106,12 @@ describe("a task waiting on dependencies", () => {
   });
 
   it("describes the wait in the task's history", () => {
-    const event = { id: 1, task_id: "w1", project_id: "app", type: "dependency.waiting", created_at: null,
-      payload_json: JSON.stringify({ state: "open", blockers: [{ issue: 309, state: "open" }, { issue: 308, state: "open" }] }) };
-    expect(describeEvent(event)).toBe("#309, #308 · open");
+    const data = { state: "open", blockers: [{ issue: 309, state: "open" }, { issue: 308, state: "open" }] };
+    const event = (type: string, payload: unknown) => ({ id: 1, task_id: "w1", project_id: "app", type, created_at: null, payload_json: JSON.stringify(payload) });
+    expect(describeEvent(event("hold", { reason: "waiting on #309, #308: open", data }))).toBe("#309, #308 · open");
+    expect(describeEvent(event("hold", { reason: "waiting on #309" }))).toBe("waiting on #309");
+    // Written before alice-core had holds.
+    expect(describeEvent(event("dependency.waiting", data))).toBe("#309, #308 · open");
   });
 
   it("has words for every state in both languages", () => {

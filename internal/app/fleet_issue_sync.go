@@ -337,7 +337,7 @@ func (s *FleetIssueSync) Sync(ctx context.Context, taskID string, opts IssueSync
 		return nil, nil
 	}
 	switch task.Status {
-	case fleet.StatusQueued, fleetStatusWaiting:
+	case fleet.StatusQueued, fleet.StatusHeld:
 		return nil, nil
 	case fleet.StatusCancelled:
 		// Correct what the issue was told; a task cancelled before it

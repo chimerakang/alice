@@ -192,9 +192,16 @@ export function describeEvent(event: FleetEvent): string {
       const arrow = str("from") ? `${str("from")} → ${str("to")}` : str("to");
       return reason ? `${arrow} · ${reason}` : arrow;
     }
+    case "hold":
     case "dependency.waiting": {
-      const blockers = Array.isArray(p.blockers) ? (p.blockers as { issue?: number }[]) : [];
-      return [blockers.map((b) => `#${b.issue}`).join(", "), str("state"), firstLine(str("detail"))].filter(Boolean).join(" · ");
+      // What a task waits on: in a hold's data, or the whole payload in
+      // the history of tasks from before alice-core had holds.
+      const data = event.type === "hold" ? p.data : p;
+      const wait = (data && typeof data === "object" ? data : {}) as { blockers?: unknown; state?: unknown; detail?: unknown };
+      const blockers = Array.isArray(wait.blockers) ? (wait.blockers as { issue?: number }[]) : [];
+      const text = (v: unknown) => (typeof v === "string" ? v : "");
+      const line = [blockers.map((b) => `#${b.issue}`).join(", "), text(wait.state), firstLine(text(wait.detail))].filter(Boolean).join(" · ");
+      return line || firstLine(str("reason"));
     }
     case "liveness":
       return `${str("from")} → ${str("to")}`;

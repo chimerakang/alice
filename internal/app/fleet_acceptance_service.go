@@ -54,6 +54,14 @@ func (s *acceptStore) append(ctx context.Context, taskID, kind string, runNo int
 	return err
 }
 
+// seed stores a task's first criteria, unless it has criteria already.
+func (s *acceptStore) seed(ctx context.Context, taskID string, payload json.RawMessage, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO fleet_acceptance_log (task_id, kind, run_no, actor, payload, created_at)
+		SELECT ?, ?, 0, 'system', ?, ? WHERE NOT EXISTS (SELECT 1 FROM fleet_acceptance_log WHERE task_id = ? AND kind = ?)`,
+		taskID, acceptKindCriteria, string(payload), at.UnixMilli(), taskID, acceptKindCriteria)
+	return err
+}
+
 func (s *acceptStore) list(ctx context.Context, taskID string) ([]acceptLogEntry, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, task_id, kind, run_no, actor, payload, created_at FROM fleet_acceptance_log WHERE task_id = ? ORDER BY id`, taskID)
 	if err != nil {
@@ -108,7 +116,16 @@ func (f *FleetService) acceptanceFrom(ctx context.Context, taskID string, taskEv
 	}
 	st := foldAcceptance(entries)
 	if !st.Structured {
-		return st, nil
+		// A task released from a wait has its items in its history first.
+		if err := f.recordReleasedCriteria(ctx, taskID); err != nil {
+			return st, err
+		}
+		if entries, err = f.Accept.list(ctx, taskID); err != nil {
+			return st, err
+		}
+		if st = foldAcceptance(entries); !st.Structured {
+			return st, nil
+		}
 	}
 	events, err := taskEvents()
 	if err != nil {
@@ -197,7 +214,7 @@ func (f *FleetService) SeedCriteria(ctx context.Context, taskID, source string, 
 // way. DispatchIssueWith and ConfirmRepeat let it through.
 //
 // A ship task for an issue that depends on unfinished ones is stored with
-// status fleetStatusWaiting and starts by itself once they are done (see
+// status fleet.StatusHeld and starts by itself once they are done (see
 // fleet_dependency_wait.go). Asking again returns the same task.
 func (f *FleetService) DispatchIssue(ctx context.Context, actor fleet.Actor, req fleet.DispatchRequest) (fleet.Task, error) {
 	return f.DispatchIssueWith(ctx, actor, req, fleetDispatchOptions{})
@@ -276,11 +293,11 @@ func (f *FleetService) DispatchIssueWith(ctx context.Context, actor fleet.Actor,
 		return fleet.Task{}, err
 	}
 	if taken {
-		if o.Status == fleetStatusWaiting && req.Shape != fleet.ShapeScout && !opts.NoWait {
+		if isWaitingShip(o) && req.Shape != fleet.ShapeScout && !opts.NoWait {
 			// The same request arrived twice at once.
 			return o, nil
 		}
-		return fleet.Task{}, fmt.Errorf("%w: #%d is being handled by task %s (%s)", fleet.ErrIssueBusy, req.Issue, o.ID, o.Status)
+		return fleet.Task{}, issueBusyError(req.Issue, o)
 	}
 	if (req.Shape == "" || req.Shape == fleet.ShapeShip) && !opts.ConfirmRepeat {
 		last, empty, err := f.lastShipDeliveredNothing(ctx, req.ProjectID, req.Issue)
@@ -300,7 +317,7 @@ func (f *FleetService) DispatchIssueWith(ctx context.Context, actor fleet.Actor,
 	if len(unmet) > 0 {
 		// Its acceptance items are recorded when it is released: the issue
 		// may be edited until then.
-		return f.waitOnDependencies(ctx, project, in, unmet)
+		return f.waitOnDependencies(ctx, actor, project, fleet.HoldRequest{Task: in, AllowUnverified: req.AllowUnverified}, unmet)
 	}
 	task, err := f.Store.CreateTask(ctx, in)
 	if err != nil {

@@ -382,7 +382,7 @@ func fleetCardFingerprint(text string, buttons [][]fleetButton) string {
 // fleetStatusEmoji marks each status on a card.
 var fleetStatusEmoji = map[fleet.Status]string{
 	fleet.StatusQueued:        "🕓",
-	fleetStatusWaiting:        "⏳",
+	fleet.StatusHeld:          "⏳",
 	fleet.StatusRunning:       "🏃",
 	fleet.StatusVerifying:     "🔎",
 	fleet.StatusReviewReady:   "👀",
@@ -411,7 +411,7 @@ func (m *fleetCardManager) render(ctx context.Context, chatID int64, task fleet.
 		b.WriteString("\n")
 		b.WriteString(line)
 	}
-	if wait, ok := m.Fleet.waitOf(ctx, task); ok {
+	if wait, ok := waitOf(task); ok {
 		b.WriteString("\n▸ " + fleetWaitLine(loc, wait))
 	} else if line := m.actionLine(loc, task, action); line != "" {
 		b.WriteString("\n▸ ")
@@ -511,7 +511,7 @@ func (m *fleetCardManager) buttons(loc func(string, map[string]string) string, t
 
 	var row []fleetButton
 	switch task.Status {
-	case fleetStatusWaiting, fleet.StatusQueued, fleet.StatusRunning, fleet.StatusVerifying:
+	case fleet.StatusHeld, fleet.StatusQueued, fleet.StatusRunning, fleet.StatusVerifying:
 		row = append(row, act(fleetActCancel))
 	case fleet.StatusReviewReady:
 		row = append(row, act(fleetActApprove), act(fleetActMerge), act(fleetOpFinishEvidence), act(fleetActDiscard))

@@ -2,7 +2,7 @@
 
 派出的 Ship 任務所屬 issue 若還有未完成的前置 issue，任務會保留下來，前置完成後自動開工，不必再派一次。`/ship #<issue>`、看板、API 與 MCP 派工都適用；調查任務（scout）不等待。
 
-程式在 `internal/app/fleet_dependency.go`（相依規則，與[里程碑批次](FLEET_MILESTONE.md)共用）與 `internal/app/fleet_dependency_wait.go`（等待中的任務）。
+程式在 `internal/app/fleet_dependency.go`（相依規則，與[里程碑批次](FLEET_MILESTONE.md)共用）與 `internal/app/fleet_dependency_wait.go`（等待中的任務）。等待中的任務使用 alice-core 的保留狀態 `held`（v0.4.7 起，見 alice-core 的 `docs/fleet-held-tasks.md`）：alice 判斷何時解除，alice-core 負責保存、不排程，並確保只解除一次。
 
 ## 行為
 
@@ -29,10 +29,12 @@
 | `self` | issue 相依於自己 | 修改 issue 內文 |
 | `cycle` | 前置 issue 又相依回這張 | 修改其中一張的內文 |
 | `not_completed` | 前置未完成就關單（例如 not planned） | 重開並完成前置，或從內文移除這項相依 |
-| `issue_busy` | 同一 issue 有另一個任務在進行 | 等它結束，或取消其中一個 |
+| `issue_busy` | 同一 issue 有另一個未結束的任務（例如重試了先前失敗的任務），alice-core 也會拒絕解除（`ErrSourceBusy`） | 任務繼續等待，另一個結束後自動開工；或取消其中一個 |
 | `open` | 前置尚未結案（包括前置任務被取消） | 完成前置 |
 | `not_landed` | 前置已結案，成果還沒進目標分支 | 核准或合併前置的任務 |
 | `unknown` | 讀不到 GitHub 或遠端 | 自動重試；無法確認時不會開工 |
+
+連續讀取失敗時，`detail` 保留第一次的錯誤訊息，只更新檢查時間；原因改變時才換新，避免事件紀錄重複增加。
 
 等待中的 issue 自己被關閉時，任務會取消。
 
@@ -46,14 +48,27 @@
 
 - `GET /api/fleet/tasks`、`GET /api/fleet/tasks/{id}`：等待中的任務 `status` 為 `queued`，並帶 `dependency_wait`（`state`、`blockers[]`、`detail`、`since`、`checked_at`）。沒有 `dependency_wait` 的 `queued` 才是可執行的排隊任務。
 - `POST /api/fleet/tasks/{id}/recheck`、`POST /api/fleet/tasks/{id}/cancel`。
-- 事件：`dependency.waiting`（開始等待及原因改變時）、`dependency.ready`（轉為可執行）。
+- 事件：`hold`（開始等待及原因改變時，`data` 內容同 `dependency_wait` 的 `state`、`blockers`、`detail`），以及 `status` 的 `held → queued`（轉為可執行）。
+- 稽核：建立記為 `hold`，自動解除記為 `release`（操作者 `alice`、來源 `dependencies`），取消記為 `cancel`。
 - 派工不再因相依回 409 `dependency_open`。
 
-資料庫中 `fleet_tasks.status` 為 `waiting_dependency`，原因存在 `fleet_dependency_waits`。降版到不認得此狀態的版本前，先取消等待中的任務；舊版不會執行它們。
+## 儲存
+
+任務在 alice-core 的狀態是 `held`，等待原因存在它的 `Hold.Data`。alice 只透過 alice-core 的 API 建立、更新、解除與取消，不直接寫入 `fleet_tasks` 或 `fleet_task_events`。API 對外仍顯示 `queued` 加 `dependency_wait`。
+
+驗收項目在解除時才確定。它們隨解除寫入一筆 `acceptance.seeded` 事件（同一個交易），再由該事件補進 alice 的 `fleet_acceptance_log`。中途停止時，下次讀取驗收狀態會補上，且只記錄一次。
+
+### 舊資料
+
+#312 的第一版用自訂狀態 `waiting_dependency` 保存等待中的任務。服務啟動時、排程器執行前，會把這些資料列轉為 `held`，任務 ID、內容與歷史不變，並移除當時加在 `fleet_tasks` 上的索引 `idx_fleet_tasks_waiting_issue`。這一步可以重複執行，中斷後下次啟動會繼續。舊的 `fleet_dependency_waits` 資料表只在轉換時讀取，之後不再使用，也不會自動刪除。歷史中的 `waiting_dependency`、`dependency.waiting` 與 `dependency.ready` 保持原樣。
+
+### 降版
+
+降版到使用 alice-core v0.4.6 或更早版本的 alice 之前，先取消等待中的任務，或等它們解除。舊版不認得 `held`：不會執行這些任務，也無法取消它們，計數不包含它們，同一 issue 還可能被重複派工。資料不會損壞，升級回來後會繼續等待。
 
 ## 測試
 
 ```bash
-go test ./internal/app -run 'Waiting|Dependenc|FleetDispatch|Milestone'
+go test ./internal/app -run 'Waiting|Dependenc|FleetDispatch|Milestone|FleetHold|ReleasedCriteria|FleetAdopts'
 cd frontend && npx vitest run src/components/fleet
 ```

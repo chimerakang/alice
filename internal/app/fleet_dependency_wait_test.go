@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -104,15 +105,26 @@ func (e *dependencyEnv) released(id string) int {
 	}
 	n := 0
 	for _, ev := range events {
-		if ev.Type == fleetEventDependencyReady {
+		var change fleet.StatusChange
+		if ev.Type == fleet.EventStatus && json.Unmarshal(ev.Payload, &change) == nil && change.From == fleet.StatusHeld && change.To == fleet.StatusQueued {
 			n++
 		}
 	}
 	return n
 }
 
-// waitOf reads a reply's dependency_wait as its state and "issue:state" list.
-func waitOf(t *testing.T, task map[string]any) (string, []string) {
+// criteria counts how often the task's acceptance items were recorded.
+func (e *dependencyEnv) criteria(id string) int {
+	e.t.Helper()
+	entries, err := e.svc.Accept.list(context.Background(), id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return len(slices.DeleteFunc(entries, func(en acceptLogEntry) bool { return en.Kind != acceptKindCriteria }))
+}
+
+// replyWait reads a reply's dependency_wait as its state and "issue:state" list.
+func replyWait(t *testing.T, task map[string]any) (string, []string) {
 	t.Helper()
 	w, ok := task["dependency_wait"].(map[string]any)
 	if !ok {
@@ -127,7 +139,7 @@ func waitOf(t *testing.T, task map[string]any) (string, []string) {
 
 func wantWait(t *testing.T, task map[string]any, state string, blockers ...string) {
 	t.Helper()
-	gotState, got := waitOf(t, task)
+	gotState, got := replyWait(t, task)
 	if task["status"] != "queued" || gotState != state || !slices.Equal(got, blockers) {
 		t.Fatalf("status %v, wait %q %v; want queued, %q %v", task["status"], gotState, got, state, blockers)
 	}
@@ -174,7 +186,7 @@ func TestFleetDispatchKeepsTaskForOpenDependencies(t *testing.T) {
 
 	// The scheduler never sees it, and it holds nothing else back.
 	other := e.ship(13)
-	if state, _ := waitOf(t, other); state != "" || other["dependency_wait"] != nil {
+	if state, _ := replyWait(t, other); state != "" || other["dependency_wait"] != nil {
 		t.Fatalf("#13 depends only on finished work: %v", other["dependency_wait"])
 	}
 	started, err := e.svc.Scheduler.Tick(ctx)
@@ -194,7 +206,7 @@ func TestFleetDispatchKeepsTaskForOpenDependencies(t *testing.T) {
 		t.Errorf("queued count = %v", n)
 	}
 	events := list(t, e.get("/api/fleet/tasks/"+id+"/events?types=lifecycle"), "events")
-	if len(events) != 2 || !strings.Contains(fmt.Sprint(events[0]["payload_json"]), string(fleetStatusWaiting)) || events[1]["type"] != fleetEventDependencyWaiting {
+	if len(events) != 2 || !strings.Contains(fmt.Sprint(events[0]["payload_json"]), string(fleet.StatusHeld)) || events[1]["type"] != fleet.EventHold {
 		t.Errorf("events = %v", events)
 	}
 	if d := e.get("/api/fleet/tasks/" + id + "/delivery"); d["status"] != "queued" {
@@ -253,6 +265,9 @@ func TestFleetWaitingTaskIsReleasedOnce(t *testing.T) {
 	if err != nil || !st.Structured || len(st.Items) != 1 {
 		t.Errorf("acceptance = %+v, %v", st, err)
 	}
+	if n := e.criteria(id); n != 1 {
+		t.Errorf("criteria recorded %d times", n)
+	}
 }
 
 func TestFleetWaitingTaskCancelIsFinal(t *testing.T) {
@@ -266,7 +281,7 @@ func TestFleetWaitingTaskCancelIsFinal(t *testing.T) {
 		t.Fatalf("cancel: %d %v", code, got)
 	}
 	audit := list(t, e.get("/api/fleet/audit?task="+id), "entries")
-	if len(audit) != 1 || audit[0]["command"] != "cancel" || audit[0]["ok"] != true {
+	if len(audit) != 2 || audit[0]["command"] != fleet.CmdCancel || audit[0]["ok"] != true || audit[1]["command"] != fleet.CmdHold || audit[1]["actor"] != audit[0]["actor"] {
 		t.Errorf("audit = %v", audit)
 	}
 	e.issue(10, "completed", "")
@@ -384,6 +399,181 @@ func TestFleetWaitingTaskYieldsToAnotherTaskOfTheIssue(t *testing.T) {
 	}
 }
 
+// alice-core counts every task that has not ended, whatever its status, so it
+// can refuse a release alice saw no reason against. The task stays held and
+// says why.
+func TestFleetWaitingTaskStaysHeldWhenReleaseIsRefused(t *testing.T) {
+	ctx := context.Background()
+	e := newDependencyEnv(t)
+	e.issue(10, "completed", "")
+	e.issue(12, "open", "Depends on #10")
+	first := e.ship(12)["id"].(string)
+	e.walk(first, "broke", fleet.StatusRunning, fleet.StatusFailed)
+	e.issue(10, "open", "")
+	second := e.ship(12)["id"].(string)
+	set := func(status string) {
+		t.Helper()
+		if _, err := e.storage.db.Exec(`UPDATE fleet_tasks SET status = ? WHERE id = ?`, status, first); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("from_a_later_version")
+	e.issue(10, "completed", "")
+	e.svc.recheckAllWaiting(ctx)
+	wantWait(t, e.get("/api/fleet/tasks/"+second), dependencyIssueBusy, "12:issue_busy")
+	if e.released(second) != 0 || e.criteria(second) != 0 {
+		t.Errorf("released %d times, criteria %d", e.released(second), e.criteria(second))
+	}
+	set("failed")
+	e.svc.recheckAllWaiting(ctx)
+	if e.status(second) != fleet.StatusQueued || e.criteria(second) != 1 {
+		t.Errorf("second = %s, criteria %d", e.status(second), e.criteria(second))
+	}
+}
+
+// Hold answers with whatever unfinished task the issue has. One that is
+// queued already is not a waiting task, so the dispatch is refused as busy.
+func TestFleetHoldDoesNotPassOffAnotherTask(t *testing.T) {
+	ctx := context.Background()
+	e := newDependencyEnv(t)
+	e.issue(12, "open", "")
+	queued := e.ship(12)["id"].(string)
+	_, err := e.svc.waitOnDependencies(ctx, fleetActor(42), e.project, fleet.HoldRequest{AllowUnverified: true, Task: fleet.NewTask{
+		ProjectID: e.project.ID, Shape: fleet.ShapeShip, Goal: "x", Source: fleet.Source{Kind: fleet.SourceIssue, IssueNumber: 12},
+	}}, []issueDependency{{Issue: 10, State: dependencyOpen}})
+	if !errors.Is(err, fleet.ErrIssueBusy) || !strings.Contains(err.Error(), queued) {
+		t.Fatalf("err = %v, want busy with %s", err, queued)
+	}
+	if len(e.tasksFor(12)) != 1 {
+		t.Errorf("#12 has %d tasks", len(e.tasksFor(12)))
+	}
+}
+
+// alice may stop between the release and the acceptance log. The items are
+// in the task's history, and are taken from there once.
+func TestFleetReleasedCriteriaSurviveACrash(t *testing.T) {
+	ctx := context.Background()
+	e := newDependencyEnv(t)
+	e.issue(10, "open", "")
+	e.issue(12, "open", "Depends on #10")
+	id := e.ship(12)["id"].(string)
+	if _, err := e.svc.Store.ReleaseTask(ctx, id, fleet.Release{Events: []fleet.NewEvent{{Type: fleetEventCriteriaSeeded,
+		Payload: acceptCriteriaEntry{Version: 1, Source: "dispatch", Items: []acceptCriterion{{ID: "item-1", Text: "done 12"}}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if e.criteria(id) != 0 {
+		t.Fatal("recorded already")
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if st, err := e.svc.Acceptance(ctx, id); err != nil || len(st.Items) != 1 || st.Items[0].ID != "item-1" {
+				t.Errorf("acceptance = %+v, %v", st, err)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := e.criteria(id); n != 1 {
+		t.Errorf("criteria recorded %d times", n)
+	}
+}
+
+// A database written by the first version of #312, on alice-core v0.4.6: the
+// tables lack the hold columns, and the waiting tasks have a status
+// alice-core does not know.
+func TestFleetAdoptsTasksWaitingInTheOldForm(t *testing.T) {
+	ctx := context.Background()
+	e := newDependencyEnv(t)
+	db := e.storage.db
+	exec := func(stmt string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(stmt, args...); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	for _, col := range []string{"hold_key", "hold_data", "hold_checked_at"} {
+		exec(`ALTER TABLE fleet_tasks DROP COLUMN ` + col)
+	}
+	exec(`CREATE TABLE fleet_dependency_waits (task_id TEXT PRIMARY KEY, state TEXT NOT NULL, blockers TEXT NOT NULL DEFAULT '[]',
+		detail TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, checked_at INTEGER NOT NULL)`)
+	exec(`CREATE UNIQUE INDEX idx_fleet_tasks_waiting_issue ON fleet_tasks (project_id, issue_number) WHERE status = 'waiting_dependency'`)
+	created := time.Now().Add(-time.Hour).UnixMilli()
+	old := func(id string, issue int, status, record string) {
+		t.Helper()
+		exec(`INSERT INTO fleet_tasks (id, project_id, shape, goal, source_kind, issue_number, trust_mode, model, priority,
+			status, status_reason, created_at, updated_at, budget) VALUES (?,?,'ship','old goal','issue',?,'local-only','opus',3,?,'waiting on #10: open',?,?,'{"cost_usd":5}')`,
+			id, e.project.ID, issue, status, created, created)
+		exec(`INSERT INTO fleet_task_events (task_id, type, payload, created_at) VALUES (?,'status','{"to":"waiting_dependency","reason":"waiting on #10: open"}',?)`, id, created)
+		if record != "" {
+			exec(`INSERT INTO fleet_task_events (task_id, type, payload, created_at) VALUES (?,'dependency.waiting',?,?)`, id, `{"state":"open","blockers":`+record+`}`, created)
+			exec(`INSERT INTO fleet_dependency_waits VALUES (?,'open',?,'',?,?)`, id, record, created, created)
+		}
+	}
+	record := `[{"issue":10,"state":"open","url":"https://github.com/acme/app/issues/10"}]`
+	old("old-open", 12, "waiting_dependency", record)
+	old("old-norecord", 13, "waiting_dependency", "")
+	old("old-cancelled", 14, "cancelled", record)
+	e.issue(10, "open", "")
+	for _, n := range []int{12, 13, 14} {
+		e.issue(n, "open", "Depends on #10")
+	}
+
+	start := func() *FleetService {
+		t.Helper()
+		svc, err := NewFleetService(e.svc.Config, db, filepath.Join(t.TempDir(), "alice.db"), "sonnet")
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.use(svc)
+		e.svc, e.bot.fleet = svc, svc
+		return svc
+	}
+	events := func(id string) []map[string]any {
+		t.Helper()
+		return list(t, e.get("/api/fleet/tasks/"+id+"/events?types=lifecycle"), "events")
+	}
+	svc := start()
+	if e.status("old-open") != fleet.StatusHeld || e.status("old-norecord") != fleet.StatusHeld || e.status("old-cancelled") != fleet.StatusCancelled {
+		t.Fatalf("after the move: %s, %s, %s", e.status("old-open"), e.status("old-norecord"), e.status("old-cancelled"))
+	}
+	got := e.get("/api/fleet/tasks/old-open")
+	wantWait(t, got, dependencyOpen, "10:open")
+	wantWait(t, e.get("/api/fleet/tasks/old-norecord"), dependencyUnknown)
+	task, err := svc.Store.GetTask(ctx, "old-open")
+	if err != nil || task.Goal != "old goal" || task.Model != "opus" || task.Priority != 3 || task.Budget.CostUSD != 5 || task.CreatedAt.UnixMilli() != created {
+		t.Errorf("the task changed: %+v, %v", task, err)
+	}
+	history := events("old-open")
+	if len(history) != 4 || history[1]["type"] != "dependency.waiting" || history[2]["type"] != fleet.EventStatus || history[3]["type"] != fleet.EventHold {
+		t.Errorf("history = %v", history)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'idx_fleet_tasks_waiting_issue'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("old index: %d, %v", n, err)
+	}
+
+	// Starting again changes nothing.
+	start()
+	if again := events("old-open"); len(again) != len(history) {
+		t.Errorf("a second start added history: %v", again)
+	}
+
+	// Adopted tasks are waiting tasks like any other.
+	if id := e.ship(12)["id"]; id != "old-open" {
+		t.Errorf("asking again gave %v", id)
+	}
+	if code, _ := e.call(http.MethodPost, "/api/fleet/tasks/old-norecord/cancel", `{}`, true); code != http.StatusOK {
+		t.Errorf("cancel: %d", code)
+	}
+	e.issue(10, "completed", "")
+	e.svc.recheckAllWaiting(ctx)
+	if e.status("old-open") != fleet.StatusQueued || e.released("old-open") != 1 || e.criteria("old-open") != 1 || e.status("old-norecord") != fleet.StatusCancelled {
+		t.Errorf("released: %s, %d, criteria %d; cancelled: %s", e.status("old-open"), e.released("old-open"), e.criteria("old-open"), e.status("old-norecord"))
+	}
+}
+
 // A batch that has the issue in scope leaves a waiting task alone.
 func TestFleetMilestoneLeavesWaitingTaskAlone(t *testing.T) {
 	ctx := context.Background()
@@ -392,7 +582,7 @@ func TestFleetMilestoneLeavesWaitingTaskAlone(t *testing.T) {
 	e.issue(70, "a")
 	e.issue(71, "b\n\nDepends on #70")
 	task, err := e.svc.DispatchIssue(ctx, fleetActor(1), fleet.DispatchRequest{ProjectID: e.project.ID, Issue: 71})
-	if err != nil || task.Status != fleetStatusWaiting {
+	if err != nil || task.Status != fleet.StatusHeld {
 		t.Fatalf("dispatch = %+v, %v", task, err)
 	}
 	e.ship(70)
@@ -439,7 +629,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"num_turns"
 		t.Fatal(err)
 	}
 	e.svc.Scheduler.Wait()
-	if e.status(first) != fleet.StatusReviewReady || e.status(waiting) != fleetStatusWaiting {
+	if e.status(first) != fleet.StatusReviewReady || e.status(waiting) != fleet.StatusHeld {
 		t.Fatalf("first %s, waiting %s", e.status(first), e.status(waiting))
 	}
 	// Closed, but the work is still in review: a start now would miss it.
@@ -562,7 +752,7 @@ func TestFleetCardOfWaitingTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	text, buttons := e.cards.render(context.Background(), 7, task, fleetCard{}, "", "")
-	if !strings.Contains(text, "fleet_status_waiting_dependency") || !strings.Contains(text, "fleet_card_wait_open") {
+	if !strings.Contains(text, "fleet_status_held") || !strings.Contains(text, "fleet_card_wait_open") {
 		t.Errorf("card = %q", text)
 	}
 	if len(buttons) == 0 || buttons[0][0].Data != fleetCallbackData(fleetActCancel, task.ID) {

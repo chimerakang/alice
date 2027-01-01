@@ -425,7 +425,7 @@
     "fleet_shape_ship": "ship",
     "fleet_shape_scout": "scout",
     "fleet_status_queued": "Queued",
-    "fleet_status_waiting_dependency": "Waiting on dependencies",
+    "fleet_status_held": "Waiting on dependencies",
     "fleet_status_running": "Running",
     "fleet_status_verifying": "Verifying",
     "fleet_status_review_ready": "Review ready",

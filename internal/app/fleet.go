@@ -256,9 +256,7 @@ type FleetService struct {
 	IssueSync  *FleetIssueSync
 	// Accept is the per-item acceptance log.
 	Accept *acceptStore
-	// Waits holds the ship tasks kept until their issue's dependencies are
-	// done. dispatchMu makes "is the issue taken?" and taking it one step.
-	Waits      *dependencyWaits
+	// dispatchMu makes "is the issue taken?" and taking it one step.
 	dispatchMu sync.Mutex
 	// Milestones works through whole GitHub milestones.
 	Milestones *milestoneBatches
@@ -430,7 +428,7 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 	}
 	deliverer.BeforeLanding = svc.checkAcceptanceBeforeLanding
 	svc.IssueSync.Acceptance = svc.Acceptance
-	if svc.Waits, err = newDependencyWaits(db); err != nil {
+	if err := adoptDependencyWaits(context.Background(), store, db); err != nil {
 		return nil, err
 	}
 	if err := svc.attachMilestones(db); err != nil {

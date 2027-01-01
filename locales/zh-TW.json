@@ -425,7 +425,7 @@
     "fleet_shape_ship": "交付",
     "fleet_shape_scout": "調查",
     "fleet_status_queued": "排隊中",
-    "fleet_status_waiting_dependency": "等待相依",
+    "fleet_status_held": "等待相依",
     "fleet_status_running": "執行中",
     "fleet_status_verifying": "驗收中",
     "fleet_status_review_ready": "待審",
