@@ -1,6 +1,7 @@
 // Client for /api/fleet/*.
 
 import type {
+  FleetAnswer,
   FleetAuditEntry,
   FleetCosts,
   FleetDiff,
@@ -195,6 +196,10 @@ export const fleetApi = {
   getProjectGitHub: (id: string) => request<FleetGitHubStatus>("GET", `/api/fleet/projects/${enc(id)}/github`),
   act: (id: string, action: FleetTaskAction, body?: { text?: string; ignore_budget?: boolean; reason?: string }) =>
     request<FleetTask>("POST", `/api/fleet/tasks/${enc(id)}/${action}`, body ?? {}, true),
+
+  /** Answers the question a task waits on; refused when that is no longer this one. */
+  answerQuestion: (id: string, question_id: string, answers: FleetAnswer[], text: string) =>
+    request<FleetTask>("POST", `/api/fleet/tasks/${enc(id)}/reply`, { question_id, answers, text }, true),
 
   getTaskEvents: (id: string, params: { afterId?: number; limit?: number; types?: string[] } = {}) =>
     request<FleetEventList>(

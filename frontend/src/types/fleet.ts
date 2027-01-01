@@ -55,7 +55,38 @@ export interface FleetBlockedAction {
  items: string[];
 }
 
+export interface FleetQuestionOption {
+  label: string;
+  description: string;
+  recommended: boolean;
+}
+
+/** A question an agent asked with options. Its text is the agent's: render it as plain text only. */
+export interface FleetQuestion {
+  id: string;
+  /** What the agent wrote around the options; all of it when they cannot be offered. */
+  intro: string;
+  /** Empty when fallback_reason is set. */
+  items: { question: string; options: FleetQuestionOption[] }[];
+  fallback_reason:
+    | ""
+    | "invalid_format"
+    | "too_many_questions"
+    | "too_many_options"
+    | "text_too_long"
+    | "reserved_label"
+    | "contains_link";
+}
+
+export interface FleetAnswer {
+  /** The chosen option, counted from 1; 0 when none was chosen. */
+  option: number;
+  text: string;
+}
+
 export interface FleetTask {
+  /** The question with options the task waits on; null when it asked in plain text or is not waiting. */
+  question?: FleetQuestion | null;
   startup_recovered?: boolean;
   startup_resume_capped?: boolean;
  /** Commands permitted by the backend for the current acceptance state. */

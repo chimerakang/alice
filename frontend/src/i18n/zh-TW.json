@@ -940,6 +940,27 @@
       "carry_on": "照原樣繼續",
       "retry_vs_reply_hint": "重試會開新的 session，從原始目標重做，先前給過的指示會遺失；送出指示則在原 session 接續。"
     },
+    "question": {
+      "title": "agent 的提問",
+      "from_agent": "題目與選項由 agent 提出。選擇只會回覆 agent，不會核准、合併或捨棄任務。",
+      "recommended": "建議",
+      "text_label": "第 {{n}} 題的文字回答或補充",
+      "text_placeholder": "用自己的話回答，或補充說明（可不填）",
+      "text_placeholder_open": "輸入回答",
+      "note_placeholder": "整體補充（可不填）",
+      "send": "送出回答",
+      "hint_one": "點選選項就會送出；要補充說明，請先填寫再點選。",
+      "missing": "第 {{n}} 題還沒有回答",
+      "ready": "全部回答會一次送出。",
+      "stale": "沒有送出：這個提問已經回答過，或任務已不在等待回答。",
+      "fallback": "agent 附的選項無法顯示成按鈕：{{reason}}。請以文字回覆。",
+      "why_invalid_format": "格式不正確",
+      "why_too_many_questions": "題數超過上限",
+      "why_too_many_options": "選項數超過上限",
+      "why_text_too_long": "文字長度超過上限",
+      "why_reserved_label": "有選項的名稱與系統動作相同",
+      "why_contains_link": "題目或選項含有連結"
+    },
     "confirm": {
       "cancel_title": "取消這個任務？",
       "cancel_body": "執行中的 agent 會被中止。工作目錄與分支會保留。",
