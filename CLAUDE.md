@@ -64,4 +64,5 @@ Hermes planner/executor、plan-execute engine 的執行路徑與 `/hermes`、`/g
 - Deployment Architecture、Startup Sequence、Project Structure：讀 [`docs/arch/deployment.md`](docs/arch/deployment.md) 與 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
 - Task & Issue Management、`MASTER_TASKS.md` 生成：讀 [`docs/playbooks/tasks.md`](docs/playbooks/tasks.md)
 - Subtask 拆分框架與驗收標準：讀 [`docs/SUBTASK_FRAMEWORK.md`](docs/SUBTASK_FRAMEWORK.md) 與 [`docs/SUBTASK_DECISION_CARD.md`](docs/SUBTASK_DECISION_CARD.md)
+- Fleet Ship 完成後的獨立 AI Code Review（`ai_review` binding、`FleetReviewPassed`）：讀 [`docs/FLEET_REVIEW.md`](docs/FLEET_REVIEW.md)
 - Dashboard、WebSocket、Storage、Git integration：讀 [`docs/DASHBOARD.md`](docs/DASHBOARD.md)、[`docs/WEBSOCKET_REALTIME.md`](docs/WEBSOCKET_REALTIME.md)、[`docs/STORAGE_PERSISTENCE.md`](docs/STORAGE_PERSISTENCE.md)、[`docs/GIT_INTEGRATION.md`](docs/GIT_INTEGRATION.md)
