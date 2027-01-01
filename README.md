@@ -1,69 +1,22 @@
-<p align="center">
-  <h1 align="center">👁️ Alice Monitor</h1>
-  <p align="center"><strong>The Local-First AI Agent Observability & Security Platform.</strong></p>
-  <p align="center">Stop debugging your LLM agents with <code>print()</code>. Visualize reasoning, track API costs, and catch security leaks in real-time.</p>
-</p>
+<h1 align="center">Alice</h1>
 
-<p align="center">
-  <a href="#-why-alice-monitor">Why?</a> &bull;
-  <a href="#-key-features">Features</a> &bull;
-  <a href="#-oss-maintainer-workflows">OSS Maintainers</a> &bull;
-  <a href="#-quick-start">Quick Start</a> &bull;
-  <a href="#-tech-stack">Tech Stack</a> &bull;
-  <a href="#-community--support">Community</a> &bull;
-  <a href="#-license">License</a>
-</p>
+<p align="center"><strong>A personal automation tool that turns GitHub issues into reviewed, verified changes.</strong></p>
 
----
+Alice is a Telegram bot written in Go that drives coding agents (Claude Code and Codex) on your own machine. You hand it an issue; it runs one agent in its own git worktree, checks the result with the project's own commands, and puts only the decisions that need you in an inbox.
 
-## 🚀 Why Alice Monitor?
+This is a personal project. It is built for one person's daily work, not as a product: there is no hosted version, no paid tier and no support.
 
-As AI agents move from experimental scripts to production systems, terminal logs are no longer enough. Alice Monitor acts as the **flight data recorder** for your AI agents.
+## What it does
 
-Built entirely in **Go**, it ships as a single, lightweight binary with a gorgeous **OLED dark-mode dashboard**. It's designed specifically for developers who care about **data privacy**, **cost control**, and **deep observability** — without sending sensitive data to third-party cloud platforms.
-
-### ✨ See it in action
+- **Fleet** — one task, one agent, one git worktree. `/ship` delivers a change, `/scout` writes a report, `/fleet` shows the board.
+- **Verification that does not take the agent's word** — a task is accepted by the exit codes of the project's verify commands, item by item where the issue has a checklist.
+- **A decision inbox** — tasks are kept in step with their pull request and issue on GitHub, so what waits for you is only what you have to decide.
+- **Budgets and an audit log** — limits per task, per project and for the whole fleet, and a record of every command.
+- **A local dashboard** — the board, the inbox, each task's timeline, diff and cost, served from your machine.
 
 ![Dashboard Overview](docs/screenshots/dashboard.png)
 
----
-
-## 🔥 Key Features
-
-### 🔒 Security & PII Redaction
-
-Don't leak your users' data to LLMs. Alice Monitor intercepts and **automatically masks Personally Identifiable Information** (PII) like emails, credit cards, and SSNs before they hit the LLM API, complete with a full security audit log.
-
-![Security & PII Masking](docs/screenshots/security.png)
-
-### 💰 Real-Time Cost & Token Tracking
-
-Prevent "infinite loop" API bankruptcies. Track token usage, estimate costs in real-time, and visualize performance bottlenecks across multiple agents and projects simultaneously.
-
-![Cost & Token Tracking](docs/screenshots/performance.png)
-
-### ⏪ Time-Travel Debugging (Timeline)
-
-Understand exactly *why* your agent made a decision. Alice tracks the entire Chain-of-Thought, showing precise tool execution times, pre-danger safety checkpoints, and Git commit associations.
-
-![Timeline Debugging](docs/screenshots/timeline.png)
-
-### ⚡ Zero-Dependency & Local-First
-
-No complex microservices. Run it locally alongside your codebase. Your logs, your prompts, and your data **stay on your machine**.
-
----
-
-## 🌱 OSS Maintainer Workflows
-
-Alice Monitor is built for open-source maintainers who use AI coding agents in real repositories and need a safer way to review, automate, and understand that work.
-
-- **Codex and CLI agent observability** — Record agent turns, tool calls, costs, and timing so maintainers can review what happened before merging a change.
-- **Pull request review support** — Use Alice as a local companion for Codex-powered review, regression checks, and release validation.
-- **Maintainer automation** — Track recurring tasks such as changelog preparation, issue triage, dependency updates, and release checklists.
-- **Security-first local workflows** — Detect secrets and PII locally before prompts or logs become part of an AI-assisted workflow.
-
-Alice can use OpenAI API credits for Codex-based pull request review, maintainer automation, release validation, and security checks for public open-source repositories. The goal is to help maintainers keep useful automation transparent, auditable, and privacy-conscious.
+Everything runs locally: the agents, the database and the dashboard. Prompts, logs and code stay on your machine, apart from what the agents themselves send to their model providers.
 
 ---
 
@@ -129,19 +82,9 @@ open http://localhost:3939
 
 ---
 
-## 🤝 Community & Support
-
-Alice Monitor is an open-source project for personal, community, and maintainer use. Contributions, bug reports, security reports, and workflow ideas are welcome.
-
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a substantial pull request.
-- Use [SECURITY.md](SECURITY.md) for responsible disclosure guidance.
-- Open an issue when you find a reproducible bug or want to discuss a maintainer workflow.
-
----
-
 ## 📄 License
 
-Alice Monitor is licensed under [AGPL-3.0](LICENSE).
+Alice is licensed under [AGPL-3.0](LICENSE).
 
 ---
 
@@ -153,7 +96,11 @@ Alice Monitor is licensed under [AGPL-3.0](LICENSE).
 
 # Alice — Claude Code Telegram Agent
 
-透過 Telegram 操控的 AI 程式開發助手。Alice 可串接 Claude Code CLI，也可在 multi-backend 模式下觀察或執行 Codex/GPT 工作流，並把 agent 的工具呼叫、成本、時間線與安全事件留在本機。
+把 GitHub issue 變成經過驗收的程式變更的個人自動化工具。
+
+Alice 是用 Go 寫的 Telegram bot，在你自己的機器上驅動 coding agent（Claude Code 與 Codex）。把 issue 交給它，它會讓一個 agent 在獨立的 git worktree 裡執行，用專案自己的指令驗收結果，然後只把真正需要你決定的事放進收件匣。agent 的工具呼叫、成本、時間線與安全事件都留在本機。
+
+這是個人專案，為一個人的日常開發而做，不是產品：沒有託管版本、沒有付費方案，也不提供支援。
 
 ## 架構
 
@@ -215,17 +162,6 @@ Alice Monitor is licensed under [AGPL-3.0](LICENSE).
 - 🎨 **OLED 優化主題** - 深黑背景，高對比度設計
 - 📱 **響應式設計** - 支援桌面、平板、手機
 - 🔍 **智能過濾** - 事件類型、時間範圍、狀態過濾
-
-## 🌱 開源維護者工作流
-
-Alice 適合正在使用 AI coding agent 維護公開專案的開源維護者。它把 agent 的推理軌跡、工具呼叫、成本、時間線和安全事件留在本機，讓維護者可以在合併變更前看清楚發生了什麼。
-
-- **Codex 與 CLI agent 可觀測性** - 記錄 agent turns、工具呼叫、token 成本與執行時間。
-- **Pull request review 支援** - 協助 Codex 驅動的 PR review、回歸檢查與 release validation。
-- **維護者自動化** - 支援 changelog、issue triage、dependency update、release checklist 等重複維護工作。
-- **本地優先安全檢查** - 在 prompt 或 log 進入 AI 工作流前，先於本機偵測 secrets 與 PII。
-
-若專案取得 OpenAI API credits，Alice 會優先用於公開開源專案的 Codex PR review、維護者自動化、release validation 與安全檢查。目標是讓 AI 輔助維護流程更透明、可稽核，也更重視隱私。
 
 ## 前置條件
 
