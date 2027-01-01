@@ -3,6 +3,7 @@ import { clsx } from "clsx";
 import { useTranslation } from "react-i18next";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { FleetApiError, fleetApi, getApiToken, setApiToken } from "@/lib/fleetApi";
+import { mergeHoldText } from "@/lib/fleetMergeHold";
 import { isDestructive, taskActions } from "@/lib/fleet";
 import { useFleetStore } from "@/stores/fleetStore";
 import type { FleetTask, FleetTaskAction } from "@/types/fleet";
@@ -35,6 +36,7 @@ export default function FleetActions({ task, onDone, compact = false }: Props) {
   const putTask = useFleetStore((s) => s.putTask);
   const [busy, setBusy] = useState<FleetTaskAction | null>(null);
   const [error, setError] = useState("");
+  const [held, setHeld] = useState("");
   const [confirm, setConfirm] = useState<FleetTaskAction | null>(null);
   const [replying, setReplying] = useState(false);
   const [text, setText] = useState("");
@@ -47,6 +49,7 @@ export default function FleetActions({ task, onDone, compact = false }: Props) {
   async function run(action: FleetTaskAction, body?: { text?: string }) {
     setBusy(action);
     setError("");
+    setHeld("");
     try {
       const updated = await fleetApi.act(task.id, action, body);
       putTask(updated);
@@ -56,7 +59,9 @@ export default function FleetActions({ task, onDone, compact = false }: Props) {
       onDone?.(updated);
     } catch (err) {
       if (err instanceof FleetApiError && err.unauthorized) setNeedToken(true);
-      setError(err instanceof Error ? err.message : String(err));
+      const hold = mergeHoldText(t, err);
+      if (hold) setHeld(hold);
+      else setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(null);
     }
@@ -145,6 +150,11 @@ export default function FleetActions({ task, onDone, compact = false }: Props) {
         </form>
       )}
 
+      {held && (
+        <p role="status" className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning break-words" data-testid="fleet-merge-held">
+          {held}
+        </p>
+      )}
       {error && !needToken && <p className="text-xs text-error break-words">{error}</p>}
 
       <ConfirmDialog

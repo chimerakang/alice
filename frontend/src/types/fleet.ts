@@ -37,6 +37,8 @@ export interface FleetProject {
   max_concurrent: number;
   /** Ship tasks of the project wait while one of them is in review or needs a decision. */
   serial?: boolean;
+  /** Pull requests are merged without waiting for their checks. */
+  skip_merge_checks?: boolean;
   /** Language of the comments left on the project's GitHub issues; empty is the fleet's default. */
   issue_language?: string;
   branch_prefix: string;
@@ -350,6 +352,8 @@ export interface FleetProjectRequest {
   verify_commands?: string[];
   max_concurrent?: number;
   serial?: boolean;
+  /** Pull requests are merged without waiting for their checks. */
+  skip_merge_checks?: boolean;
   /** Empty returns the project to the fleet's default. */
   issue_language?: string;
   budget?: FleetProjectBudget;
@@ -414,6 +418,16 @@ export type FleetTaskAction =
 export interface FleetErrorBody {
   error: string;
   code: string;
+  merge_hold?: FleetMergeHold | null;
+}
+
+/** Why a pull request was not merged; the error code says which kind it is. */
+export interface FleetMergeHold {
+  pr_number: number;
+  pr_url: string;
+  pending: string[];
+  failed: string[];
+  wait_seconds: number;
 }
 
 /** One task's automatic delivery (#241), as GET /api/fleet/tasks/{id}/auto-delivery returns it. */

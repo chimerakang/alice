@@ -854,6 +854,13 @@
     "continue_placeholder": "繼續處理 #143"
   },
   "fleet": {
+    "merge_checks": {
+      "pending": "PR #{{number}} 尚未合併：還有檢查在跑（{{pending}}）。任務狀態不變，等檢查完成後再試一次。",
+      "failed": "PR #{{number}} 尚未合併：有檢查失敗（{{failed}}）。任務狀態不變，請先處理失敗的檢查再試一次。",
+      "failed_and_pending": "PR #{{number}} 尚未合併：有檢查失敗（{{failed}}），另有檢查還在跑（{{pending}}）。任務狀態不變，請先處理失敗的檢查再試一次。",
+      "not_registered": "PR #{{number}} 尚未合併：PR 剛有更新，GitHub 還沒有登記任何檢查。任務狀態不變，請約 {{seconds}} 秒後再試一次。",
+      "unreadable": "PR #{{number}} 尚未合併：目前讀不到 GitHub 的檢查狀態，無法確認檢查是否通過。任務狀態不變，請稍後再試；若持續發生，請確認網路與 gh 的登入狀態。"
+    },
     "unavailable": {
       "disabled_title": "Fleet 尚未啟用",
       "disabled_body": "在 config.json 的 fleet 區塊把 enabled 設為 true 並重新啟動 Alice，這裡就會顯示所有專案的任務。",
@@ -1148,6 +1155,8 @@
       "serial": "串列模式：前一件未落地時，不開始下一件交付任務",
       "serial_help": "開啟後，這個專案只要有交付任務在待審核或待決策，排隊中的交付任務就不會開工，核准、取消或捨棄前一件後才繼續。調查任務不受影響。擱著不處理的任務會擋住整個專案。",
       "serial_direct_pr": "注意：direct-pr 模式下 PR 一開任務就算完成，下一件會在 PR 合併前開工；要等到合併，需另外開啟 direct_pr_done_on_merge。",
+      "skip_merge_checks": "不等 PR 檢查（CI）通過就允許合併",
+      "skip_merge_checks_help": "預設關閉：檢查還在跑、失敗或讀不到時，不會合併 PR。開啟後，dashboard 與 Telegram 的合併與核准都不再查看檢查，CI 失敗的變更也會直接進入目標分支。自動交付不受此設定影響。",
       "issue_language": "Issue 留言語言",
       "issue_language_default": "跟隨系統預設",
       "issue_language_help": "Alice 回寫到這個專案 GitHub issue 的留言使用的語言。",

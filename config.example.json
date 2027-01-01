@@ -109,6 +109,7 @@
     "base_fetch_timeout_seconds": 120,
     "require_verify_commands": false,
     "direct_pr_done_on_merge": false,
+    "merge_checks_grace_seconds": 60,
     "auto_delivery": {
       "enabled": false,
       "interval_seconds": 120,

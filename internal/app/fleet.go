@@ -101,6 +101,12 @@ type FleetConfig struct {
 	// its pull request is merged, instead of counting it as done once the
 	// pull request is opened. Off by default.
 	DirectPRDoneOnMerge bool `json:"direct_pr_done_on_merge"`
+	// MergeChecksGraceSeconds is how long after a pull request last changed
+	// the absence of checks still means that GitHub has not registered them
+	// yet, so the merge is refused. After that, a pull request without
+	// checks is merged. Zero uses defaultFleetMergeChecksGrace; a negative
+	// value turns the wait off.
+	MergeChecksGraceSeconds int `json:"merge_checks_grace_seconds"`
 	// ReconcileIntervalMinutes is how often tasks waiting on the owner are
 	// compared with their pull request and issue on GitHub, so that work
 	// finished outside the fleet leaves the inbox. Zero uses the fleet's
@@ -337,7 +343,8 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 		DefaultModel:     defaultModel,
 		Budget:           budget,
 	}
-	deliverer := &fleet.Deliverer{Store: store, DirectPRDoneOnMerge: cfg.DirectPRDoneOnMerge}
+	deliverer := &fleet.Deliverer{Store: store, DirectPRDoneOnMerge: cfg.DirectPRDoneOnMerge,
+		Forge: &fleetMergeForge{Forge: fleet.GitHub{}, Grace: cfg.mergeChecksGrace(), Activity: ghPRActivity}}
 	// The tracker still ticks checklist items; what the issue is told, and
 	// when it is closed, is FleetIssueSync's.
 	issues := &fleet.IssueTracker{Store: store, NoComments: true}

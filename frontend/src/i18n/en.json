@@ -854,6 +854,13 @@
     "continue_placeholder": "Continue with #143"
   },
   "fleet": {
+    "merge_checks": {
+      "pending": "PR #{{number}} was not merged: checks are still running ({{pending}}). The task is unchanged; try again once they finish.",
+      "failed": "PR #{{number}} was not merged: checks failed ({{failed}}). The task is unchanged; fix the failed checks, then try again.",
+      "failed_and_pending": "PR #{{number}} was not merged: checks failed ({{failed}}) and others are still running ({{pending}}). The task is unchanged; fix the failed checks, then try again.",
+      "not_registered": "PR #{{number}} was not merged: it has just changed and GitHub has not registered any checks yet. The task is unchanged; try again in about {{seconds}} seconds.",
+      "unreadable": "PR #{{number}} was not merged: the state of its checks could not be read from GitHub, so it is not known whether they passed. The task is unchanged; try again later. If this keeps happening, check the network and the gh login."
+    },
     "unavailable": {
       "disabled_title": "The fleet is not enabled",
       "disabled_body": "Set enabled to true in the fleet block of config.json and restart Alice; every project's tasks will then show here.",
@@ -1149,6 +1156,8 @@
       "serial": "Serial: do not start the next ship task until the one before it has landed",
       "serial_help": "When on, no queued ship task of this project starts while one is in review or needs a decision; it goes on once that one is approved, cancelled or discarded. Scouts are not affected. A task left waiting holds the whole project.",
       "serial_direct_pr": "Note: in direct-pr mode a task is done once its pull request is open, so the next one starts before the merge; turn on direct_pr_done_on_merge to wait for it.",
+      "skip_merge_checks": "Allow merging without waiting for pull request checks (CI)",
+      "skip_merge_checks_help": "Off by default: a pull request is not merged while its checks are running, have failed or cannot be read. When on, merging and approving from the dashboard and Telegram no longer look at the checks, so a change that fails CI goes straight into the target branch. Automatic delivery is not affected.",
       "issue_language": "Issue comment language",
       "issue_language_default": "Fleet default",
       "issue_language_help": "The language of the comments Alice leaves on this project's GitHub issues.",
