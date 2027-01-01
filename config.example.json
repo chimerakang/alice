@@ -148,7 +148,9 @@
       "settle_seconds": 60,
       "max_diff_bytes": 262144,
       "model": "",
-      "binary": ""
+      "binary": "",
+      "ci_timeout_minutes": 60,
+      "ci_poll_seconds": 60
     },
     "tier_labels": {
       "docs": "fast",

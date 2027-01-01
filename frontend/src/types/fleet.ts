@@ -595,6 +595,25 @@ export interface FleetReviewRound {
   output_tokens: number;
   started_at: string;
   finished_at?: string;
+  /** The wait for CI evidence, on a round that asked for it. */
+  ci?: FleetReviewCI | null;
+}
+
+export interface FleetReviewCI {
+  required: { check: string; tests?: string[] | null; reason?: string }[];
+  /** waiting, passed, failed, timed_out or blocked. */
+  state: string;
+  pr_url?: string;
+  head_sha: string;
+  deadline: string;
+  checks: {
+    name: string;
+    state: string;
+    url?: string;
+    duration_seconds?: number;
+    missing_tests?: string[] | null;
+  }[] | null;
+  note?: string;
 }
 
 /** A task's review, as GET /api/fleet/tasks/{id}/reviews returns it. */
@@ -605,6 +624,8 @@ export interface FleetTaskReviews {
   cost_usd: number;
   max_rounds: number;
   budget_usd: number;
+  /** Rounds that count against max_rounds; waiting for CI does not. */
+  rounds_used?: number;
   /** The latest round's status, or "none". */
   result: string;
   outcome?: string;

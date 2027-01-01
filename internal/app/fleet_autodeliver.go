@@ -1113,6 +1113,10 @@ func (a *fleetAutoDeliverer) explainReview(ctx context.Context, rec *autoDeliver
 		return &autoStop{stage: autoStageWaiting, code: autoWaitReview, detail: "the review of " + shortSHA(snap.Head) + " has not finished"}
 	}
 	last := view.Rounds[len(view.Rounds)-1]
+	if last.Status == fleetReviewAwaitingCI && last.Outcome == "" && last.CI != nil {
+		rec.Review = autoReviewPending
+		return &autoStop{stage: autoStageWaiting, code: autoWaitReview, detail: "the review waits for CI: " + last.CI.describe()}
+	}
 	switch {
 	case last.Status != fleetReviewPassed:
 		return stopAt(autoBlockReview, fmt.Sprintf("round %d is %s: %s", last.Round, last.Status, fleetClip(firstNonEmpty(last.Error, last.Summary), 200)))

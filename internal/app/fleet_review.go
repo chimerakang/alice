@@ -36,6 +36,7 @@ import (
 //   - changes_requested: the blocking findings go back to the task's own
 //     agent session, whose run is verified again as always; the next
 //     review_ready starts the next round.
+//   - awaiting_ci: only a CI result is missing; see fleet_review_ci.go.
 //   - needs_human, an error, a timeout, output that does not parse, a
 //     snapshot that moved, spent rounds or budget, no progress: the task is
 //     handed to the owner (needs_decision) with the reason.
@@ -55,18 +56,20 @@ const (
 
 // Review round statuses.
 const (
-	fleetReviewRunning   = "running"
-	fleetReviewPassed    = "passed"
-	fleetReviewChanges   = "changes_requested"
-	fleetReviewNeedHuman = "needs_human"
-	fleetReviewError     = "error"
+	fleetReviewAwaitingCI = "awaiting_ci"
+	fleetReviewRunning    = "running"
+	fleetReviewPassed     = "passed"
+	fleetReviewChanges    = "changes_requested"
+	fleetReviewNeedHuman  = "needs_human"
+	fleetReviewError      = "error"
 )
 
 // Verdicts a reviewer may give.
 const (
-	fleetVerdictPass      = "pass"
-	fleetVerdictChanges   = "changes_requested"
-	fleetVerdictNeedHuman = "needs_human"
+	fleetVerdictPass       = "pass"
+	fleetVerdictChanges    = "changes_requested"
+	fleetVerdictNeedHuman  = "needs_human"
+	fleetVerdictAwaitingCI = "awaiting_ci"
 )
 
 // Severities. blocker and major block; minor and nit do not.
@@ -140,6 +143,12 @@ type fleetReviewConfig struct {
 	Model string `json:"model"`
 	// Binary is the Claude Code CLI. Empty uses the fleet's agent binary.
 	Binary string `json:"binary"`
+	// CITimeoutMinutes is how long a round waits for CI evidence before the
+	// owner is told. Zero uses 60 minutes.
+	CITimeoutMinutes int `json:"ci_timeout_minutes"`
+	// CIPollSeconds is how often waiting checks are read. Zero uses 60
+	// seconds.
+	CIPollSeconds int `json:"ci_poll_seconds"`
 }
 
 func (c fleetReviewConfig) maxRounds() int {
@@ -190,7 +199,7 @@ func (c fleetReviewConfig) validate() error {
 		return fmt.Errorf("fleet.review.max_rounds must not be negative")
 	case c.BudgetUSD < 0:
 		return fmt.Errorf("fleet.review.budget_usd must not be negative")
-	case c.TimeoutMinutes < 0, c.MaxAgeHours < 0, c.SettleSeconds < 0, c.MaxDiffBytes < 0:
+	case c.TimeoutMinutes < 0, c.MaxAgeHours < 0, c.SettleSeconds < 0, c.MaxDiffBytes < 0, c.CITimeoutMinutes < 0, c.CIPollSeconds < 0:
 		return fmt.Errorf("fleet.review: durations and sizes must not be negative")
 	}
 	return nil
@@ -248,6 +257,8 @@ type fleetReviewVerdict struct {
 	Summary  string               `json:"summary"`
 	Findings []fleetReviewFinding `json:"findings"`
 	Checks   []fleetReviewCheck   `json:"checks"`
+	// CIRequired comes with the verdict awaiting_ci.
+	CIRequired []fleetReviewCIRequirement `json:"ci_required,omitempty"`
 }
 
 // parseFleetReviewVerdict reads and validates a reviewer's answer against
@@ -326,7 +337,7 @@ func parseFleetReviewVerdict(text string, snap fleetReviewSnapshot) (fleetReview
 	}
 	switch v.Verdict {
 	case fleetVerdictPass:
-		if blocking > 0 || human || !allMet {
+		if blocking > 0 || human || !allMet || len(v.CIRequired) > 0 {
 			return v, fleetReviewError, errors.New("verdict pass contradicts its own findings or checks")
 		}
 		return v, fleetReviewPassed, nil
@@ -340,6 +351,28 @@ func parseFleetReviewVerdict(text string, snap fleetReviewSnapshot) (fleetReview
 		return v, fleetReviewChanges, nil
 	case fleetVerdictNeedHuman:
 		return v, fleetReviewNeedHuman, nil
+	case fleetVerdictAwaitingCI:
+		// Anything a person or the implementer must settle comes first.
+		if human {
+			return v, fleetReviewNeedHuman, nil
+		}
+		if blocking > 0 {
+			return v, fleetReviewChanges, nil
+		}
+		if len(v.CIRequired) == 0 {
+			return v, fleetReviewError, errors.New("awaiting_ci without ci_required")
+		}
+		for _, r := range v.CIRequired {
+			if strings.TrimSpace(r.Check) == "" {
+				return v, fleetReviewError, errors.New("ci_required entry without a check name")
+			}
+		}
+		for _, c := range v.Checks {
+			if c.Result == fleetCheckNotMet {
+				return v, fleetReviewError, errors.New("awaiting_ci with an item that is not met")
+			}
+		}
+		return v, fleetReviewAwaitingCI, nil
 	default:
 		return v, fleetReviewError, fmt.Errorf("unknown verdict %q", v.Verdict)
 	}
@@ -406,6 +439,8 @@ type fleetReviewRound struct {
 	StartedAt        time.Time  `json:"started_at"`
 	FinishedAt       *time.Time `json:"finished_at,omitempty"`
 	ReworkAt         *time.Time `json:"rework_at,omitempty"`
+	// CI is the wait for CI evidence, on a round that asked for it.
+	CI *fleetReviewCI `json:"ci,omitempty"`
 }
 
 // fleetReviewStore is alice's own table of review rounds.
@@ -454,6 +489,10 @@ func newFleetReviewStore(db *sql.DB) (*fleetReviewStore, error) {
 			return nil, fmt.Errorf("fleet review schema: %w", err)
 		}
 	}
+	// Added by #315.
+	if _, err := db.Exec(`ALTER TABLE fleet_reviews ADD COLUMN ci TEXT NOT NULL DEFAULT ''`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return nil, fmt.Errorf("fleet review schema: %w", err)
+	}
 	// Columns added by #311, for tables created before it.
 	for _, column := range []string{"read_paths", "refused_reads", "instruction_files"} {
 		_, err := db.Exec(`ALTER TABLE fleet_reviews ADD COLUMN ` + column + ` TEXT NOT NULL DEFAULT '[]'`)
@@ -467,21 +506,21 @@ func newFleetReviewStore(db *sql.DB) (*fleetReviewStore, error) {
 const fleetReviewColumns = `id, task_id, round, status, base_sha, head_sha, tree_sha, dirty, diff_sha, evidence_sha,
 	verify_attempt, verdict, summary, findings, checks, error, outcome, output_tail, model, cost_usd,
 	input_tokens, output_tokens, started_at, finished_at, rework_at,
-	read_paths, refused_reads, instruction_files`
+	read_paths, refused_reads, instruction_files, ci`
 
 func scanFleetReview(scan func(...any) error) (fleetReviewRound, error) {
 	var (
 		r                  fleetReviewRound
 		findings, checks   string
 		paths, refused     string
-		instructions       string
+		instructions, ci   string
 		started            int64
 		finished, reworked sql.NullInt64
 	)
 	if err := scan(&r.ID, &r.TaskID, &r.Round, &r.Status, &r.BaseSHA, &r.HeadSHA, &r.TreeSHA, &r.Dirty, &r.DiffSHA,
 		&r.EvidenceSHA, &r.VerifyAttempt, &r.Verdict, &r.Summary, &findings, &checks, &r.Error, &r.Outcome,
 		&r.OutputTail, &r.Model, &r.CostUSD, &r.InputTokens, &r.OutputTokens, &started, &finished, &reworked,
-		&paths, &refused, &instructions); err != nil {
+		&paths, &refused, &instructions, &ci); err != nil {
 		return r, err
 	}
 	_ = json.Unmarshal([]byte(findings), &r.Findings)
@@ -489,6 +528,12 @@ func scanFleetReview(scan func(...any) error) (fleetReviewRound, error) {
 	_ = json.Unmarshal([]byte(paths), &r.ReadPaths)
 	_ = json.Unmarshal([]byte(refused), &r.RefusedReads)
 	_ = json.Unmarshal([]byte(instructions), &r.InstructionFiles)
+	if ci != "" {
+		r.CI = &fleetReviewCI{}
+		if err := json.Unmarshal([]byte(ci), r.CI); err != nil {
+			return r, fmt.Errorf("stored CI wait: %w", err)
+		}
+	}
 	if r.Findings == nil {
 		r.Findings = []fleetReviewFinding{}
 	}
@@ -581,14 +626,18 @@ func (s *fleetReviewStore) finish(ctx context.Context, r fleetReviewRound) error
 	paths, _ := json.Marshal(append([]string{}, r.ReadPaths...))
 	refused, _ := json.Marshal(append([]fleetReviewRefusedRead{}, r.RefusedReads...))
 	instructions, _ := json.Marshal(append([]string{}, r.InstructionFiles...))
+	ci := []byte{}
+	if r.CI != nil {
+		ci, _ = json.Marshal(r.CI)
+	}
 	now := s.now()
 	res, err := s.db.ExecContext(ctx, `UPDATE fleet_reviews SET status = ?, verdict = ?, summary = ?, findings = ?, checks = ?,
 		error = ?, outcome = ?, output_tail = ?, model = ?, cost_usd = ?, input_tokens = ?, output_tokens = ?, finished_at = ?,
-		read_paths = ?, refused_reads = ?, instruction_files = ?
+		read_paths = ?, refused_reads = ?, instruction_files = ?, ci = ?
 		WHERE id = ? AND status = 'running'`,
 		r.Status, r.Verdict, r.Summary, string(findings), string(checks), r.Error, r.Outcome, r.OutputTail, r.Model,
 		r.CostUSD, r.InputTokens, r.OutputTokens, now.UnixMilli(),
-		string(paths), string(refused), string(instructions), r.ID)
+		string(paths), string(refused), string(instructions), string(ci), r.ID)
 	if err != nil {
 		return fmt.Errorf("fleet review: finish round: %w", err)
 	}
@@ -874,7 +923,7 @@ type fleetReviewer interface {
 }
 
 // fleetReviewPrompt is the reviewer's instruction and everything it checks.
-func fleetReviewPrompt(task fleet.Task, snap fleetReviewSnapshot, readPaths []string, round, maxRounds int) string {
+func fleetReviewPrompt(task fleet.Task, snap fleetReviewSnapshot, readPaths []string, round, maxRounds int, ci *fleetReviewCI) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `You are an independent code reviewer for Alice Fleet task %s (review round %d of at most %d).
 You did not write this change and you must not change it. You have read-only tools: do not try to edit, run,
@@ -910,6 +959,9 @@ mark it "unclear" and do not pass.
 		}
 		fmt.Fprintf(&b, "### %s: `%s` exit=%d\n```\n%s\n```\n", state, c.Command, c.ExitCode, strings.TrimSpace(c.OutputTail))
 	}
+	if ci != nil {
+		b.WriteString(ci.promptSection())
+	}
 	fmt.Fprintf(&b, "\n## Snapshot\n- base: %s\n- head: %s\n- tree: %s\n- uncommitted changes included: %t\n", snap.BaseSHA, snap.HeadSHA, snap.TreeSHA, snap.Dirty)
 	fmt.Fprintf(&b, "- changed files (%d): %s\n", len(snap.Files), strings.Join(snap.Files, ", "))
 	if len(snap.Withheld) > 0 {
@@ -943,17 +995,23 @@ End your answer with exactly one fenced block tagged fleet-review holding one JS
 
 `+"```fleet-review"+`
 {"task_id": %q, "base_sha": %q, "head_sha": %q, "tree_sha": %q,
- "verdict": "pass | changes_requested | needs_human",
+ "verdict": "pass | changes_requested | needs_human | awaiting_ci",
  "summary": "one paragraph",
  "findings": [{"id": "F1", "severity": "blocker | major | minor | nit", "file": "path", "line": 0,
    "reason": "what is wrong", "required_fix": "what must change", "evidence": "what shows it",
    "requires_human": false}],
- "checks": [{"item": "<acceptance item id>", "result": "met | not_met | unclear", "evidence": "what shows it"}]}
+ "checks": [{"item": "<acceptance item id>", "result": "met | not_met | unclear", "evidence": "what shows it"}],
+ "ci_required": [{"check": "check name as GitHub shows it", "tests": ["test that must run"], "reason": "what it proves"}]}
 `+"```"+`
 
 Rules: every acceptance item id above needs one check with evidence. blocker and major findings block and need
 a file. "pass" only when no finding blocks and every check is met. Use "changes_requested" for blocking
 problems the implementer can fix, and "needs_human" (or requires_human) for anything that needs the owner.
+When the only thing missing is a result that the project's CI produces for this change (for example another
+operating system or hardware), that is not for the owner: use "awaiting_ci", mark those items "unclear", and
+name the checks in ci_required (read the workflow files for the job names; list tests only when a specific one
+must have run, as its name appears in the job log or step list). Alice waits for them and asks you again.
+Leave ci_required out of every other verdict.
 `, snap.TaskID, snap.BaseSHA, snap.HeadSHA, snap.TreeSHA)
 	return b.String()
 }
@@ -993,6 +1051,11 @@ type fleetReviewService struct {
 	// rework sends findings back to the task's own session. Defaults to
 	// the scheduler.
 	rework func(ctx context.Context, taskID, instruction string) error
+	// ci reads and, where the trust mode allows, opens the pull request
+	// whose checks a round waits for.
+	ci fleetReviewCIHost
+	// ciEvery, when positive, replaces the configured poll interval (tests).
+	ciEvery time.Duration
 
 	// timeout and settleFor, when positive, replace the configured reviewer
 	// timeout and settle wait (tests).
@@ -1029,6 +1092,7 @@ func (f *FleetService) attachReview(db *sql.DB, defaultModel string) error {
 			return "claude"
 		}, model: model},
 		inflight: map[string]bool{},
+		ci:       ghReviewCIHost{},
 	}
 	f.Review.rework = func(ctx context.Context, taskID, instruction string) error {
 		return f.Scheduler.Go(ctx, taskID, fleet.RunOptions{Instruction: instruction})
@@ -1047,10 +1111,18 @@ func (s *fleetReviewService) Run(ctx context.Context, bus *fleet.Bus) error {
 	s.recoverInterrupted(ctx)
 	s.scan(ctx)
 	defer s.Wait()
+	every := s.fleet.Config.Review.ciPoll()
+	if s.ciEvery > 0 {
+		every = s.ciEvery
+	}
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-ticker.C:
+			s.pollWaiting(ctx)
 		case ev, ok := <-events:
 			if !ok {
 				return nil
@@ -1224,7 +1296,22 @@ func (s *fleetReviewService) Process(ctx context.Context, taskID string) error {
 		return s.failBeforeReview(ctx, task, fmt.Sprintf("cannot read the task's snapshot: %v", err))
 	}
 
-	if last != nil && last.TreeSHA == snap.TreeSHA && last.HeadSHA == snap.HeadSHA && last.EvidenceSHA == snap.EvidenceSHA {
+	unchanged := last != nil && last.TreeSHA == snap.TreeSHA && last.HeadSHA == snap.HeadSHA && last.EvidenceSHA == snap.EvidenceSHA
+	waited := false // the latest round's CI wait is over and it passed
+	switch {
+	case last != nil && last.Status == fleetReviewAwaitingCI && unchanged:
+		ci, err := s.pollCI(ctx, task, project, rounds, snap)
+		if err != nil || ci == nil {
+			return err
+		}
+		last.CI, waited = ci, true
+	case last != nil && last.Status == fleetReviewAwaitingCI && last.Outcome == "":
+		// The change moved on: results for the old commit no longer matter.
+		if err := s.store.setOutcome(ctx, last.ID, fleetCIOutcomeSuperseded); err != nil {
+			return err
+		}
+	}
+	if unchanged && !waited {
 		switch {
 		case last.Status == fleetReviewPassed:
 			return nil // already reviewed as it stands
@@ -1243,9 +1330,9 @@ func (s *fleetReviewService) Process(ctx context.Context, taskID string) error {
 			return nil
 		}
 	}
-	if len(rounds) >= limits.MaxRounds {
+	if used := fleetReviewRoundsUsed(rounds); used >= limits.MaxRounds {
 		if last != nil {
-			s.escalate(ctx, *last, "review rounds used up (%d of %d) without a pass", len(rounds), limits.MaxRounds)
+			s.escalate(ctx, *last, "review rounds used up (%d of %d) without a pass", used, limits.MaxRounds)
 		}
 		return nil
 	}
@@ -1261,6 +1348,18 @@ func (s *fleetReviewService) Process(ctx context.Context, taskID string) error {
 		return err
 	}
 	round.InstructionFiles = snap.Instructions
+	if waited {
+		if err := s.store.setOutcome(ctx, last.ID, fleetCIOutcomePassed); err != nil {
+			return err
+		}
+	}
+	// CI results already read for this very commit go to the reviewer.
+	var evidence *fleetReviewCI
+	for _, r := range rounds {
+		if r.CI != nil && r.CI.State == fleetCIPassed && r.CI.HeadSHA == snap.HeadSHA {
+			evidence = r.CI
+		}
+	}
 	if !snap.VerifyPassed {
 		round.Status, round.Error = fleetReviewNeedHuman, "no passing verify results to review against (evidence missing)"
 		return s.conclude(ctx, task, round, rounds)
@@ -1280,7 +1379,7 @@ func (s *fleetReviewService) Process(ctx context.Context, taskID string) error {
 	rctx, cancel := context.WithTimeout(ctx, timeout)
 	res, rerr := s.reviewer.Review(rctx, fleetReviewRequest{
 		TaskID: task.ID, Dir: task.WorktreePath, ReadPaths: readPaths,
-		Prompt: fleetReviewPrompt(task, snap, readPaths, round.Round, limits.MaxRounds),
+		Prompt: fleetReviewPrompt(task, snap, readPaths, fleetReviewRoundsUsed(rounds)+1, limits.MaxRounds, evidence),
 		Model:  cfg.Model, Timeout: timeout,
 	})
 	timedOut := rctx.Err() == context.DeadlineExceeded
@@ -1317,9 +1416,24 @@ func (s *fleetReviewService) Process(ctx context.Context, taskID string) error {
 			if perr != nil {
 				round.Error = "unusable reviewer output: " + perr.Error()
 			}
+			if round.Status == fleetReviewAwaitingCI {
+				if evidence != nil {
+					round.Status, round.Error = fleetReviewNeedHuman, "the reviewer still misses CI evidence after receiving it for this commit: "+v.Summary
+				} else {
+					round.CI = &fleetReviewCI{
+						Required: fleetCIRequirements(project, v.CIRequired), State: fleetCIWaiting, HeadSHA: snap.HeadSHA,
+						Deadline: s.store.now().Add(cfg.ciTimeout()), Checks: []fleetReviewCICheck{},
+					}
+				}
+			}
 		}
 	}
-	return s.conclude(ctx, task, round, rounds)
+	if err := s.conclude(ctx, task, round, rounds); err != nil || round.Status != fleetReviewAwaitingCI {
+		return err
+	}
+	// The checks may be in already. A second wait for this commit cannot
+	// happen, so this goes at most one round deeper.
+	return s.Process(ctx, taskID)
 }
 
 // failBeforeReview hands a task to the owner when no round could even start.
@@ -1352,7 +1466,7 @@ func (s *fleetReviewService) conclude(ctx context.Context, task fleet.Task, roun
 		"outside_reads_refused": fleetReviewOutsideCount(round.RefusedReads), "instruction_files": len(round.InstructionFiles),
 	})
 	switch round.Status {
-	case fleetReviewPassed:
+	case fleetReviewPassed, fleetReviewAwaitingCI:
 		return nil
 	case fleetReviewChanges:
 		return s.sendBack(recCtx, round, earlier)
@@ -1387,8 +1501,8 @@ func (s *fleetReviewService) sendBack(ctx context.Context, round fleetReviewRoun
 		s.escalate(ctx, round, "cannot read the project's review limits: %v", err)
 		return nil
 	}
-	if round.Round >= limits.MaxRounds {
-		s.escalate(ctx, round, "blocking findings remain after %d of %d review rounds", round.Round, limits.MaxRounds)
+	if used := fleetReviewRoundsUsed(earlier) + 1; used >= limits.MaxRounds {
+		s.escalate(ctx, round, "blocking findings remain after %d of %d review rounds", used, limits.MaxRounds)
 		return nil
 	}
 	spent := round.CostUSD
@@ -1399,9 +1513,16 @@ func (s *fleetReviewService) sendBack(ctx context.Context, round fleetReviewRoun
 		s.escalate(ctx, round, "review budget used up ($%.2f of $%.2f) with blocking findings open", spent, limits.BudgetUSD)
 		return nil
 	}
-	if n := len(earlier); n > 0 && earlier[n-1].Status == fleetReviewChanges && fleetReviewSameBlocking(earlier[n-1].Findings, round.Findings) {
-		s.escalate(ctx, round, "no progress: round %d found the same blocking problems as round %d", round.Round, earlier[n-1].Round)
-		return nil
+	// Rounds that only waited for CI say nothing about progress.
+	for i := len(earlier) - 1; i >= 0; i-- {
+		if earlier[i].Status == fleetReviewAwaitingCI {
+			continue
+		}
+		if earlier[i].Status == fleetReviewChanges && fleetReviewSameBlocking(earlier[i].Findings, round.Findings) {
+			s.escalate(ctx, round, "no progress: round %d found the same blocking problems as round %d", round.Round, earlier[i].Round)
+			return nil
+		}
+		break
 	}
 	claimed, err := s.store.claimRework(ctx, round.ID)
 	if err != nil {
@@ -1561,6 +1682,8 @@ type fleetReviewView struct {
 	CostUSD   float64            `json:"cost_usd"`
 	MaxRounds int                `json:"max_rounds"`
 	BudgetUSD float64            `json:"budget_usd"`
+	// RoundsUsed counts against MaxRounds; waiting for CI does not.
+	RoundsUsed int `json:"rounds_used"`
 	// Result is the latest round's status, or "none".
 	Result  string `json:"result"`
 	Outcome string `json:"outcome,omitempty"`
@@ -1589,6 +1712,7 @@ func (f *FleetService) ReviewView(ctx context.Context, taskID string) (fleetRevi
 	for _, r := range view.Rounds {
 		view.CostUSD += r.CostUSD
 	}
+	view.RoundsUsed = fleetReviewRoundsUsed(view.Rounds)
 	if n := len(view.Rounds); n > 0 {
 		view.Result, view.Outcome = view.Rounds[n-1].Status, view.Rounds[n-1].Outcome
 	}

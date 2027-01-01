@@ -1460,6 +1460,7 @@
       "read_failed": "讀不到審查結果，狀態未知：{{error}}",
       "bad_reply": "伺服器的回覆不是這個任務的審查",
       "state": {
+        "awaiting_ci": "等待 CI",
         "none": "未審查",
         "running": "審查中",
         "rework": "退修",
@@ -1468,6 +1469,7 @@
         "error": "錯誤"
       },
       "hint": {
+        "awaiting_ci": "只差 CI 的結果。檢查通過後會自動重新審查，失敗則退修。",
         "none_enabled": "任務通過驗收並進入待審核後才會審查。若開啟審查前就已在待審核，要再次進入待審核才會開始。",
         "none_disabled": "這個專案沒有開啟獨立 AI 審查。",
         "running": "審查 AI 正在檢查變更，完成後會自動更新。",
@@ -1504,6 +1506,21 @@
         "major": "重大（major）",
         "minor": "次要（minor）",
         "nit": "細節（nit）"
+      },
+      "ci": {
+        "title": "等待的 CI 檢查",
+        "seconds": "耗時 {{n}} 秒",
+        "missing_tests": "未顯示已執行的測試：{{tests}}",
+        "deadline": "等待期限：{{time}}",
+        "state": {
+          "passed": "通過",
+          "pending": "等待中",
+          "failed": "失敗",
+          "missing": "尚無結果",
+          "not_passed": "未通過（略過／取消／過期）",
+          "test_missing": "測試未執行",
+          "action_required": "需在 GitHub 處理"
+        }
       },
       "checks": "驗收項目",
       "goal_item": "任務目標",

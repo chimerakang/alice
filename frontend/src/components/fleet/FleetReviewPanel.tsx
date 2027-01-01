@@ -6,17 +6,50 @@ import StatusBadge from "@/components/StatusBadge";
 import { fleetApi } from "@/lib/fleetApi";
 import { formatCost } from "@/lib/fleet";
 import { escalationReason, humanApproval, reviewOutdated, reviewState, roundState, type ReviewState } from "@/lib/fleetReview";
-import type { FleetDelivery, FleetReviewRound, FleetTask, FleetTaskReviews } from "@/types/fleet";
+import type { FleetDelivery, FleetReviewCI, FleetReviewRound, FleetTask, FleetTaskReviews } from "@/types/fleet";
 
 /** A round starts without the task itself changing, so a waiting task is asked about. */
 const POLL_MS = 10_000;
 
 type Tone = "success" | "error" | "warning" | "info" | "neutral";
 const TONE: Record<ReviewState, Tone> = {
-  none: "neutral", running: "info", rework: "warning", passed: "success", needs_human: "warning", error: "error",
+  none: "neutral", running: "info", awaiting_ci: "info", rework: "warning", passed: "success", needs_human: "warning", error: "error",
 };
 const SEVERITY: Record<string, Tone> = { blocker: "error", major: "error", minor: "warning", nit: "neutral" };
+const CI_TONE: Record<string, Tone> = { passed: "success", failed: "error", pending: "info" };
 const CHECK: Record<string, Tone> = { met: "success", not_met: "error", unclear: "warning" };
+
+/** The checks a round waits for, or waited for, with their links. */
+function CIWait({ ci }: { ci: FleetReviewCI }) {
+  const { t } = useTranslation();
+  const seen = new Map((ci.checks ?? []).map((c) => [c.name, c]));
+  return (
+    <div className="space-y-1 text-xs text-gray-400" data-testid="review-ci" data-state={ci.state}>
+      <h4 className="font-semibold">{t("fleet.review.ci.title")}</h4>
+      <ul className="space-y-1">
+        {ci.required.map((r) => {
+          const c = seen.get(r.check);
+          const url = c?.url || ci.pr_url;
+          const state = c?.state ?? "pending";
+          return (
+            <li key={r.check} className="flex flex-wrap items-center gap-2" data-testid="review-ci-check">
+              <StatusBadge size="sm" variant={CI_TONE[state] ?? "warning"}>{t(`fleet.review.ci.state.${state}`, { defaultValue: state })}</StatusBadge>
+              {url ? (
+                <a href={url} target="_blank" rel="noreferrer" className="break-all underline hover:text-gray-200">{r.check}</a>
+              ) : (
+                <code className="break-all">{r.check}</code>
+              )}
+              {!!c?.duration_seconds && <span className="tabular-nums">{t("fleet.review.ci.seconds", { n: c.duration_seconds })}</span>}
+              {!!c?.missing_tests?.length && <span className="break-all">{t("fleet.review.ci.missing_tests", { tests: c.missing_tests.join(", ") })}</span>}
+            </li>
+          );
+        })}
+      </ul>
+      {ci.state === "waiting" && <p>{t("fleet.review.ci.deadline", { time: new Date(ci.deadline).toLocaleString([], { hour12: false }) })}</p>}
+      {ci.note && <p className="break-words">{ci.note}</p>}
+    </div>
+  );
+}
 
 function Round({ round, delivery, defaultOpen }: { round: FleetReviewRound; delivery: FleetDelivery | null; defaultOpen: boolean }) {
   const { t } = useTranslation();
@@ -52,6 +85,7 @@ function Round({ round, delivery, defaultOpen }: { round: FleetReviewRound; deli
         {round.summary && <p className="whitespace-pre-wrap break-words text-sm text-gray-300">{round.summary}</p>}
         {round.error && <p className="break-words text-error">{t("fleet.review.error", { error: round.error })}</p>}
         {reason && <p className="break-words text-warning">{t("fleet.review.handed_over", { reason })}</p>}
+        {round.ci && <CIWait ci={round.ci} />}
         {round.outcome === "rework_dispatched" && <p className="text-gray-400">{t("fleet.review.sent_back")}</p>}
 
         {!running && (
@@ -176,7 +210,7 @@ export default function FleetReviewPanel({ task, delivery, latestAttempt }: Prop
         {view && (
           <>
             <dt>{t("fleet.review.rounds_used")}</dt>
-            <dd className="tabular-nums text-gray-300" data-testid="review-rounds-used">{view.rounds.length} / {view.max_rounds}</dd>
+            <dd className="tabular-nums text-gray-300" data-testid="review-rounds-used">{view.rounds_used ?? view.rounds.length} / {view.max_rounds}</dd>
             <dt>{t("fleet.review.cost")}</dt>
             <dd className="tabular-nums text-gray-300" data-testid="review-cost">{formatCost(view.cost_usd)} / {view.budget_usd < 0.01 ? `$${view.budget_usd}` : formatCost(view.budget_usd)}</dd>
           </>
@@ -192,6 +226,7 @@ export default function FleetReviewPanel({ task, delivery, latestAttempt }: Prop
           {last && reviewOutdated(view, task, latestAttempt) && (
             <p className="text-xs text-warning" data-testid="review-outdated">{t("fleet.review.outdated", { n: last.round })}</p>
           )}
+          {state === "awaiting_ci" && last?.ci && <CIWait ci={last.ci} />}
           {view.rounds.length > 0 && (
             <div className="space-y-2">
               {[...view.rounds].reverse().map((round) => (

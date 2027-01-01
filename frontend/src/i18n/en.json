@@ -1461,6 +1461,7 @@
       "read_failed": "The review could not be read, so its status is unknown: {{error}}",
       "bad_reply": "the server's reply is not this task's review",
       "state": {
+        "awaiting_ci": "Waiting for CI",
         "none": "Not reviewed",
         "running": "Reviewing",
         "rework": "Changes requested",
@@ -1469,6 +1470,7 @@
         "error": "Error"
       },
       "hint": {
+        "awaiting_ci": "Only a CI result is missing. The review runs again when the checks pass; a failure goes back for rework.",
         "none_enabled": "A task is reviewed once it passes verification and becomes ready for review. If it was already there when the review was turned on, it must enter that state again.",
         "none_disabled": "The independent AI review is off for this project.",
         "running": "The reviewing AI is checking the change. This updates when it finishes.",
@@ -1505,6 +1507,21 @@
         "major": "Major",
         "minor": "Minor",
         "nit": "Nit"
+      },
+      "ci": {
+        "title": "CI checks awaited",
+        "seconds": "took {{n}}s",
+        "missing_tests": "Tests not shown as run: {{tests}}",
+        "deadline": "Waiting until {{time}}",
+        "state": {
+          "passed": "Passed",
+          "pending": "Waiting",
+          "failed": "Failed",
+          "missing": "No result yet",
+          "not_passed": "Not passed (skipped, cancelled or stale)",
+          "test_missing": "Test not run",
+          "action_required": "Needs action on GitHub"
+        }
       },
       "checks": "Acceptance items",
       "goal_item": "The task's goal",

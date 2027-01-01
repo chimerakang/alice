@@ -113,6 +113,8 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -d '{"enabled":false}' \
 | `max_age_hours` | 72 | 通過的審查可被 `FleetReviewPassed` 採用的時效 |
 | `settle_seconds` | 60 | 進入 review_ready 後，等待交付步驟把未提交變更 commit 完成的時間 |
 | `max_diff_bytes` | 262144 | 放入提示詞的 diff 上限。超過時截斷，並要求 reviewer 讀取其餘檔案 |
+| `ci_timeout_minutes` | 60 | 等待 CI 證據的期限，逾時通知負責人 |
+| `ci_poll_seconds` | 60 | 查詢等待中檢查的間隔 |
 | `model` | fleet 預設模型 | 審查模型 |
 | `binary` | fleet agent 的 binary | Claude Code CLI 路徑 |
 
@@ -218,6 +220,28 @@ go test ./internal/app -run TestFleetReviewScopeWithRealCLI -v
 | 輪數或預算耗盡、無進展（同一組阻擋問題再次出現，或修正後快照沒變） | 轉交人工 |
 
 轉交人工後，擁有者若把任務放回 `review_ready` 且變更未改動，系統尊重擁有者的決定，不會重審或退修。
+
+## 等待 CI 證據 (#315)
+
+程式碼：`internal/app/fleet_review_ci.go`。測試：`internal/app/fleet_review_ci_test.go`。
+
+只缺 CI 才能產生的結果時（例如另一個作業系統或硬體），reviewer 回覆 `awaiting_ci`，並在 `ci_required` 列出檢查名稱（`check`）與必須執行的測試（`tests`，可省略）。
+同時有需人工判斷的問題時照舊轉交人工；有阻擋問題時照舊退修；有 `not_met` 的項目卻回覆 `awaiting_ci` 視為無效輸出。
+專案 binding `auto_delivery_required_checks` 列出的檢查也一併等待。
+
+等待期間任務維持 `review_ready`，審查意見保留，dashboard 顯示檢查名稱、狀態與連結。
+
+- **PR**：任務沒有 PR 時，`direct-pr` 與 `no-mistakes` 會 push 分支並建立 PR（已有則沿用），之後只更新同一個 PR。不做 force push，也不合併。`local-only` 不寫入遠端：由擁有者 push 並開 PR，否則轉交人工。
+- **核對**：遠端儲存庫、PR 所屬儲存庫與分支、PR head 等於審查的 head SHA、每個必要檢查、指定測試。只看該 head 的結果，舊提交晚到的結果不採用。
+- **不算通過**：skipped、cancelled、stale、neutral、缺少結果，都會繼續等到期限。同名檢查只要有一個失敗就算失敗。
+- **指定測試**：必須有同名且成功的 job step，或 job log 有列出該名稱且同一行沒有 skip。log 沒列出測試名稱時（例如 `go test` 未加 `-v`）視為未執行。
+- **通過**：把執行連結、耗時與結果附給 reviewer，自動重新審查。同一提交拿到證據後又回覆 `awaiting_ci`，轉交人工。
+- **失敗**：附失敗步驟與 log 結尾，改記為 `changes_requested`，依原有輪數、預算與無進展規則退修。
+- **轉交人工**：權限不足（401/403、`local-only` 需要 push）、`action_required`、PR 已關閉、超過期限。原因會寫明缺哪些檢查、連結與可選動作。
+  處理後用 `pass`（略過自動驗證，送審）送回待審核，會以新的期限重新查詢，不必重審。注意 `pass` 會讓自動交付視為未經自動驗證而停下。
+- **輪數與費用**：等待中的那一輪不計入 `max_rounds`（API 的 `rounds_used`），其費用仍計入預算。
+- **重啟與新提交**：等待狀態存在 `fleet_reviews.ci`，重啟後接續，不重開 PR、不重審。有新提交時舊的等待記為 `superseded`，對新版本重新審查。
+- `FleetReviewPassed` 在等待期間回傳 `false`。人工核准與合併限制不變。
 
 ## 重啟
 

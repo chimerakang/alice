@@ -61,7 +61,7 @@ export function reviewChangeApplied(projectId: string, s: FleetReviewSettings, c
 }
 
 /** Where a task's review stands. */
-export type ReviewState = "none" | "running" | "rework" | "passed" | "needs_human" | "error";
+export type ReviewState = "none" | "running" | "awaiting_ci" | "rework" | "passed" | "needs_human" | "error";
 
 const ESCALATED = "escalated: ";
 /** How the review words a hand-over in the task's own status reason. */
@@ -81,6 +81,9 @@ export function roundState(round: FleetReviewRound): ReviewState {
       return "error";
     case "needs_human":
       return "needs_human";
+    case "awaiting_ci":
+      // Handed over when the wait could not succeed.
+      return escalationReason(round) ? "needs_human" : "awaiting_ci";
     case "passed":
       // Handed over afterwards: a later change could not be reviewed any more.
       return escalationReason(round) ? "needs_human" : "passed";
