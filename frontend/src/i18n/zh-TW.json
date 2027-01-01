@@ -1523,6 +1523,7 @@
     "sign_in": "登入",
     "signing_in": "登入中…",
     "sign_out": "登出",
+    "sign_out_failed": "登出失敗，你仍是登入狀態。請再試一次。",
     "checking": "正在確認登入狀態…",
     "not_enabled": "尚未啟用登入：任何能連到這個 dashboard 的人都可以讀取資料。設定帳號的方式見 docs/DASHBOARD_LOGIN.md。",
     "misconfigured": "登入設定有誤，dashboard 已停用。原因請看 Alice 的日誌。",

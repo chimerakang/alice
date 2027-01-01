@@ -5,13 +5,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -640,4 +646,74 @@ func TestHashPasswordCommand(t *testing.T) {
 	if err := hashPasswordCommand([]string{"on-the-command-line"}); err == nil {
 		t.Error("a password argument was accepted")
 	}
+}
+
+// The configuration keeps the account while a child process, started the way
+// agents and tools are, does not inherit it.
+func TestLoadRuntimeConfigKeepsTheAccountFromChildProcesses(t *testing.T) {
+	t.Chdir(t.TempDir()) // no config.json: the environment is all there is
+	good := authTestConfig(t)
+	t.Setenv("TELEGRAM_BOT_TOKEN", "fake-telegram-token")
+	t.Setenv("ALICE_WEB_USERNAME", authTestUser)
+	t.Setenv("ALICE_WEB_PASSWORD_HASH", good.PasswordHash)
+	t.Setenv("ALICE_WEB_PASSWORD", authTestPassword)
+
+	config, err := loadRuntimeConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.WebAuth.PasswordHash != good.PasswordHash || config.WebAuth.Password != authTestPassword {
+		t.Error("the config lost the account that SetAuth needs")
+	}
+	out, err := exec.Command("env").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"ALICE_WEB_PASSWORD_HASH=", "ALICE_WEB_PASSWORD="} {
+		if strings.Contains(string(out), name) {
+			t.Errorf("a child process inherits %s", strings.TrimSuffix(name, "="))
+		}
+	}
+}
+
+// Main must read the configuration through loadRuntimeConfig, with nothing
+// before it that could start a process.
+func TestMainScrubsTheAccountBeforeStartingAnything(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := func(n ast.Node) (names []string) {
+		ast.Inspect(n, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				names = append(names, types.ExprString(call.Fun))
+			}
+			return true
+		})
+		return names
+	}
+	// What may come first: the subcommands, which exit, and log setup.
+	allowed := []string{"len", "exportHermesHistory", "hashPasswordCommand", "log.Fatalf",
+		"fmt.Fprintln", "os.Exit", "log.SetFlags"}
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "Main" {
+			continue
+		}
+		if slices.Contains(calls(fn), "LoadConfig") {
+			t.Error("Main calls LoadConfig directly, which leaves the account in the environment")
+		}
+		for _, stmt := range fn.Body.List {
+			names := calls(stmt)
+			if slices.Contains(names, "loadRuntimeConfig") {
+				return
+			}
+			for _, name := range names {
+				if !slices.Contains(allowed, name) {
+					t.Errorf("Main calls %s before loadRuntimeConfig", name)
+				}
+			}
+		}
+	}
+	t.Fatal("Main does not call loadRuntimeConfig")
 }

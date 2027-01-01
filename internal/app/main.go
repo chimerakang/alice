@@ -153,6 +153,18 @@ type SSHHostConfig struct {
 	WorkDir string `json:"work_dir"`
 }
 
+// loadRuntimeConfig is how Main reads the configuration: it also takes the
+// dashboard account out of the environment, before anything can start a child
+// process. The returned config keeps the values.
+func loadRuntimeConfig() (*Config, error) {
+	config, err := LoadConfig()
+	if err != nil {
+		return nil, err
+	}
+	scrubWebAuthEnv()
+	return config, nil
+}
+
 func LoadConfig() (*Config, error) {
 	config := &Config{
 		Model:                       "sonnet",
@@ -430,7 +442,7 @@ func Main() {
 
 	log.SetFlags(log.Ldate | log.Ltime | log.Lshortfile)
 
-	config, err := LoadConfig()
+	config, err := loadRuntimeConfig()
 	if err != nil {
 		log.Fatalf("❌ Config error: %v", err)
 	}
@@ -729,9 +741,6 @@ func Main() {
 			log.Printf("   Cron scheduler: enabled")
 		}
 	}
-
-	// The account is read; do not hand it on to child processes.
-	scrubWebAuthEnv()
 
 	// Start web interface if enabled
 	var webInterface *WebInterface

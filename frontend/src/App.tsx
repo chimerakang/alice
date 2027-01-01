@@ -22,6 +22,7 @@ import FleetInbox from "@/pages/FleetInbox";
 import FleetProjects from "@/pages/FleetProjects";
 import { selectInbox } from "@/stores/fleetStore";
 import Login from "@/pages/Login";
+import LogoutButton from "@/components/LogoutButton";
 import { useAuthStore } from "@/stores/authStore";
 import { returnPath, watchUnauthorized } from "@/lib/auth";
 import {
@@ -41,7 +42,6 @@ import {
   Inbox,
   FolderGit2,
   Menu,
-  LogOut,
 } from "lucide-react";
 
 const navSections = [
@@ -89,8 +89,6 @@ function AppLayout() {
   // On a phone the sidebar is a drawer, closed until asked for.
   const [menuOpen, setMenuOpen] = useState(false);
   const auth = useAuthStore((s) => s.state);
-  const username = useAuthStore((s) => s.username);
-  const logout = useAuthStore((s) => s.logout);
   const checkAuth = useAuthStore((s) => s.check);
 
   useWebSocket({
@@ -180,19 +178,7 @@ function AppLayout() {
         {/* Language Switcher & Connection Status */}
         <div className="space-y-2 p-3 border-t border-gray-800/60">
           <LanguageSwitcher />
-          {auth === "signedIn" && (
-            <button
-              type="button"
-              // A full load, so nothing read while signed in stays in memory.
-              onClick={() => void logout().then(() => window.location.assign("/login"))}
-              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-gray-400 hover:bg-white/5 hover:text-gray-200"
-              data-testid="logout"
-            >
-              <LogOut className="w-4 h-4" />
-              <span className="flex-1 text-left">{t("auth.sign_out")}</span>
-              <span className="truncate text-xs text-gray-600">{username}</span>
-            </button>
-          )}
+          {auth === "signedIn" && <LogoutButton />}
           <div className="flex items-center gap-2 text-xs px-3 py-2">
             {wsConnected ? (
               <>

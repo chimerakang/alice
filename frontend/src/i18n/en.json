@@ -1524,6 +1524,7 @@
     "sign_in": "Sign in",
     "signing_in": "Signing in…",
     "sign_out": "Sign out",
+    "sign_out_failed": "Could not sign out: you are still signed in. Please try again.",
     "checking": "Checking sign-in…",
     "not_enabled": "Login is not enabled: anyone who can reach this dashboard can read it. See docs/DASHBOARD_LOGIN.md to set up an account.",
     "misconfigured": "The dashboard is disabled because its login settings are wrong. Alice's log says why.",
