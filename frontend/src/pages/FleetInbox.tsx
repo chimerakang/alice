@@ -98,6 +98,9 @@ function InboxItem({ task }: { task: FleetTask }) {
     };
   }, [task.id, task.updated_at, task.shape]);
 
+  // A question with options is drawn below; here goes what was said around it.
+  const shown =
+    task.question && context.phase === "ready" ? { ...context, said: task.question.intro } : context;
   const now = useNow();
   const waited = task.updated_at ? Math.max(0, now - Date.parse(task.updated_at)) : 0;
 
@@ -127,7 +130,9 @@ function InboxItem({ task }: { task: FleetTask }) {
       </h2>
       {task.status_reason && <p className="text-xs text-warning break-words">{task.status_reason}</p>}
 
-      <InboxContext state={context} onRetry={retry} />
+      {!(task.question && shown.phase === "ready" && !shown.said && shown.failed.length === 0) && (
+        <InboxContext state={shown} onRetry={retry} />
+      )}
       {stat && <p className="text-xs font-mono text-gray-500">{stat}</p>}
       {task.pr_url && (
         <a href={task.pr_url} target="_blank" rel="noreferrer" className="block text-xs text-primary hover:underline break-all">

@@ -493,6 +493,19 @@ func (t *TelegramBot) handleFleetCallback(key chatKey, userID int64, queryID, da
 			return
 		}
 	}
+	// An option of an agent's question leads to a reply and nothing else.
+	if act, ok := parseFleetQuestionAction(action); ok {
+		if t.fleetNotices == nil {
+			answer("fleet_cb_unknown", nil)
+			return
+		}
+		msgKey, vars, err := t.fleetNotices.pressQuestion(ctx, key.chatID, fleetActor(userID), taskID, act)
+		if err != nil {
+			msgKey, vars = "fleet_error", map[string]string{"{error}": err.Error()}
+		}
+		answer(msgKey, vars)
+		return
+	}
 	// Landing work is the owner's decision alone.
 	switch action {
 	case fleetActApprove, fleetActMerge, fleetActPass, fleetOpFinishEvidence:

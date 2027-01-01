@@ -435,7 +435,7 @@ func (f *FleetService) recheckWaiting(ctx context.Context, taskID string, pass *
 			URL: fleetIssueURL(ctx, pass.project, number)}}))
 	}
 	criteria := openCriteria(issue)
-	goal := fleetDispatchGoal(fleet.ShapeShip, acceptanceGoal(number, issue, criteria))
+	goal := f.Config.Questions.shipGoal(fleet.ShapeShip, fleetDispatchGoal(fleet.ShapeShip, acceptanceGoal(number, issue, criteria)))
 	released, err := f.Waits.release(ctx, task, goal, issue, criteria)
 	if err != nil {
 		return task, err

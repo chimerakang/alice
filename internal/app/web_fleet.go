@@ -198,7 +198,11 @@ func fleetErrorStatus(err error) (int, string) {
 		return http.StatusConflict, "acceptance"
 	case errors.Is(err, errFleetToolsUnavailable):
 		return http.StatusConflict, "tools_unavailable"
-	case errors.Is(err, errAcceptInvalid), errors.Is(err, errFleetBadRequest),
+	case errors.Is(err, errFleetQuestionStale):
+		return http.StatusConflict, "question_stale"
+	case errors.Is(err, errFleetAnswerIncomplete):
+		return http.StatusBadRequest, "answer_incomplete"
+	case errors.Is(err, errFleetAnswerInvalid), errors.Is(err, errAcceptInvalid), errors.Is(err, errFleetBadRequest),
 		errors.Is(err, fleet.ErrInvalidTask), errors.Is(err, fleet.ErrInvalidProject),
 		errors.Is(err, fleet.ErrNotGitRepo), errors.Is(err, fleet.ErrInvalidNotifyMode),
 		errors.Is(err, fleet.ErrBranchNotFound):
@@ -377,6 +381,27 @@ func fleetBlockProto(b fleetActionBlock) *alicev1.FleetBlockedAction {
 	return &alicev1.FleetBlockedAction{Action: b.Action, Reason: b.Reason, Items: append([]string{}, b.Items...)}
 }
 
+// fleetAnnotateQuestion adds the question with options the task waits on.
+func fleetAnnotateQuestion(ctx context.Context, svc *FleetService, out *alicev1.FleetTask, task fleet.Task) {
+	q, ok, err := svc.PendingQuestion(ctx, task)
+	if err != nil {
+		log.Printf("[web] read the question of task %s: %v", task.ID, err)
+	}
+	if !ok {
+		return
+	}
+	out.Question = &alicev1.FleetQuestion{Id: q.ID, Intro: q.Intro, FallbackReason: q.Fallback}
+	for _, item := range q.Items {
+		entry := &alicev1.FleetQuestionItem{Question: item.Question}
+		for _, o := range item.Options {
+			entry.Options = append(entry.Options, &alicev1.FleetQuestionOption{
+				Label: o.Label, Description: o.Description, Recommended: o.Recommended,
+			})
+		}
+		out.Question.Items = append(out.Question.Items, entry)
+	}
+}
+
 func fleetEventProto(ev fleet.Event, projectID string) *alicev1.FleetEvent {
 	return &alicev1.FleetEvent{
 		Id:          float64(ev.ID),
@@ -497,6 +522,7 @@ func (wi *WebInterface) fleetListTasks(ctx context.Context, svc *FleetService, r
 		fleetActionsProto(entry, svc.TaskActionsForList(ctx, t))
 		fleetAnnotateSerialHold(ctx, svc.Store, entry, t)
 		fleetAnnotateDependencyWait(ctx, svc, entry, t)
+		fleetAnnotateQuestion(ctx, svc, entry, t)
 		entry.StaleDays = int32(svc.Config.staleDays(t, now))
 		entry.EndedOutside = svc.endedOutside(ctx, t)
 		out.Tasks = append(out.Tasks, entry)
@@ -515,6 +541,7 @@ func (wi *WebInterface) fleetTaskReply(ctx context.Context, svc *FleetService, t
 	fleetActionsProto(out, svc.TaskActions(ctx, task))
 	fleetAnnotateSerialHold(ctx, svc.Store, out, task)
 	fleetAnnotateDependencyWait(ctx, svc, out, task)
+	fleetAnnotateQuestion(ctx, svc, out, task)
 	out.StaleDays = int32(svc.Config.staleDays(task, time.Now()))
 	out.EndedOutside = svc.endedOutside(ctx, task)
 	return out
@@ -1007,7 +1034,15 @@ func (wi *WebInterface) fleetTaskAction(ctx context.Context, svc *FleetService, 
 		if err := readFleetBody(r, &req); err != nil {
 			return nil, err
 		}
-		task, err = cmd.Reply(ctx, actor, fleet.ReplyRequest{TaskID: id, Text: strings.TrimSpace(req.Text), IgnoreBudget: req.IgnoreBudget})
+		if req.QuestionId == "" {
+			task, err = svc.Reply(ctx, actor, fleet.ReplyRequest{TaskID: id, Text: strings.TrimSpace(req.Text), IgnoreBudget: req.IgnoreBudget})
+			break
+		}
+		set := fleetAnswerSet{QuestionID: req.QuestionId, Note: req.Text}
+		for _, a := range req.Answers {
+			set.Answers = append(set.Answers, fleetAnswer{Option: int(a.GetOption()), Text: a.GetText()})
+		}
+		task, err = svc.AnswerQuestion(ctx, actor, id, set)
 	case fleetOpFinishEvidence:
 		task, err = svc.FinishEvidence(ctx, actor, id)
 	case "approve":

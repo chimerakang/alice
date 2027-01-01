@@ -219,7 +219,7 @@ func buildFleetDelivery(in fleetDeliveryInput) fleetDelivery {
 	// What the agent said about its own delivery, from the latest run only:
 	// an earlier run's note describes work that has since been continued.
 	if latest != nil {
-		d.Note = deliveryClip(latest.final, deliveryNoteLimit)
+		d.Note = deliveryClip(fleetVisibleText(latest.final, fleetQuestionConfig{}), deliveryNoteLimit)
 	}
 	d.NoteMissing = d.Note == ""
 

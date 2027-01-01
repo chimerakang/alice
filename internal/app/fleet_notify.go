@@ -65,6 +65,7 @@ func (s *fleetCardStore) preparePrompts() error {
 			key   TEXT PRIMARY KEY,
 			value TEXT NOT NULL
 		)`,
+		fleetQuestionPromptsTable,
 	} {
 		if _, err := s.db.Exec(stmt); err != nil {
 			return fmt.Errorf("fleet prompts: prepare tables: %w", err)
@@ -158,6 +159,10 @@ type fleetNotices struct {
 	// discardPressed is when a prompt's discard button was first pressed,
 	// per task.
 	discardPressed map[string]time.Time
+
+	// questionMu keeps two presses on a question from working on the same
+	// answers at once.
+	questionMu sync.Mutex
 }
 
 const fleetHomeChatSetting = "home_chat"
@@ -320,6 +325,17 @@ func (n *fleetNotices) deliverPrompt(ctx context.Context, key chatKey, task flee
 		return nil
 	}
 	loc := func(k string, vars map[string]string) string { return n.Localize(key.chatID, k, vars) }
+	var question fleetQuestion
+	if kind == fleet.WakeQuestion {
+		var withOptions bool
+		var err error
+		if question, withOptions, err = n.Fleet.PendingQuestion(ctx, task); err != nil {
+			return err
+		}
+		if withOptions && question.Fallback == "" {
+			return n.deliverQuestion(ctx, key, task, question, reason)
+		}
+	}
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s · %s · %s\n", fleetWakeEmoji[kind], loc("fleet_wake_"+string(kind), nil),
@@ -336,7 +352,10 @@ func (n *fleetNotices) deliverPrompt(ctx context.Context, key chatKey, task flee
 	if detail != "" {
 		b.WriteString("\n" + fleetClip(detail, 300))
 	}
-	if kind == fleet.WakeQuestion {
+	if question.Fallback != "" {
+		b.WriteString("\n\n💬 " + fleetClipMiddle(question.Intro, 500, 1000))
+		b.WriteString("\n\n" + loc("fleet_question_fallback", map[string]string{"{reason}": loc("fleet_question_why_"+question.Fallback, nil)}))
+	} else if kind == fleet.WakeQuestion {
 		if question := n.lastAgentText(ctx, task.ID); question != "" {
 			b.WriteString("\n\n💬 " + fleetClip(question, 1500))
 		}
@@ -855,6 +874,19 @@ func (t *TelegramBot) fleetHandleReply(key chatKey, userID int64, replyToMessage
 	if t.fleet == nil || t.fleetCards == nil || replyToMessageID == 0 || text == "" || strings.HasPrefix(text, "/") {
 		return false
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), fleetCommandTimeout)
+	defer cancel()
+	if t.fleetNotices != nil {
+		msgKey, vars, handled, err := t.fleetNotices.replyToQuestion(ctx, key.chatID, replyToMessageID, fleetActor(userID), text)
+		if err != nil {
+			t.send(key, t.fleetMsg(key.chatID, "fleet_error", map[string]string{"{error}": err.Error()}))
+			return true
+		}
+		if handled {
+			t.send(key, t.fleetMsg(key.chatID, msgKey, vars))
+			return true
+		}
+	}
 	taskID, ok, err := t.fleetCards.Store.PromptByMessage(key.chatID, replyToMessageID)
 	if err == nil && !ok {
 		var card fleetCard
@@ -865,9 +897,7 @@ func (t *TelegramBot) fleetHandleReply(key chatKey, userID int64, replyToMessage
 	if err != nil || !ok {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), fleetCommandTimeout)
-	defer cancel()
-	if _, err := t.fleet.Commander.Reply(ctx, fleetActor(userID), fleet.ReplyRequest{TaskID: taskID, Text: text}); err != nil {
+	if _, err := t.fleet.Reply(ctx, fleetActor(userID), fleet.ReplyRequest{TaskID: taskID, Text: text}); err != nil {
 		t.send(key, t.fleetMsg(key.chatID, "fleet_error", map[string]string{"{error}": err.Error()}))
 		return true
 	}

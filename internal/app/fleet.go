@@ -171,6 +171,8 @@ type FleetConfig struct {
 	// Review holds the limits of the independent AI code review. A project
 	// is only reviewed once its binding ai_review is "on".
 	Review fleetReviewConfig `json:"review"`
+	// Questions limits the options an agent may offer with a question (#313).
+	Questions fleetQuestionConfig `json:"questions"`
 	// EpicChildrenHeading titles the sub-issue section appended to epics the
 	// dashboard creates. Defaults to "Sub-issues" when empty.
 	EpicChildrenHeading string `json:"epic_children_heading"`
@@ -265,9 +267,17 @@ type FleetService struct {
 	AutoDelivery *fleetAutoDeliverer
 	// Review runs the independent AI code review of opted-in projects.
 	Review *fleetReviewService
+	// reviewSettingsMu serialises SetProjectReviewSettings: the core reads a
+	// project and writes it back in separate steps, so two partial updates
+	// at once could otherwise drop one of them.
+	reviewSettingsMu sync.Mutex
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+
+	// replyMu lets one answer at a time be checked against the question the
+	// task is waiting on and sent.
+	replyMu sync.Mutex
 
 	// noChangesSeen is what task lists recently learned about each branch.
 	noChangesMu   sync.Mutex

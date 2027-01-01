@@ -170,7 +170,7 @@ func TestFleetCompatHermes(t *testing.T) {
 		t.Fatalf("/hermes note: %q", text)
 	}
 	tasks, _ := e.svc.Store.ListTasks(ctx, fleet.TaskFilter{})
-	if len(tasks) != 1 || tasks[0].Goal != "修好登入測試" || tasks[0].Shape != fleet.ShapeShip {
+	if len(tasks) != 1 || tasks[0].Goal != (fleetQuestionConfig{}).shipGoal(fleet.ShapeShip, "修好登入測試") || tasks[0].Shape != fleet.ShapeShip {
 		t.Fatalf("tasks = %+v", tasks)
 	}
 	if sent, _ := e.msgr.counts(); sent != 1 {

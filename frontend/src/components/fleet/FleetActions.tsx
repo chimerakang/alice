@@ -2,11 +2,12 @@ import { useState } from "react";
 import { clsx } from "clsx";
 import { useTranslation } from "react-i18next";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import FleetQuestionPanel from "@/components/fleet/FleetQuestionPanel";
 import { FleetApiError, fleetApi, getApiToken, setApiToken } from "@/lib/fleetApi";
 import { mergeHoldText } from "@/lib/fleetMergeHold";
 import { isDestructive, taskActions } from "@/lib/fleet";
 import { useFleetStore } from "@/stores/fleetStore";
-import type { FleetTask, FleetTaskAction } from "@/types/fleet";
+import type { FleetAnswer, FleetTask, FleetTaskAction } from "@/types/fleet";
 
 const tone: Record<FleetTaskAction, string> = {
   finish_evidence: "bg-success/15 text-success border-success/30 hover:bg-success/25",
@@ -47,12 +48,22 @@ export default function FleetActions({ task, onDone, compact = false }: Props) {
   const actions = taskActions(task);
   if (actions.length === 0) return null;
 
-  async function run(action: FleetTaskAction, body?: { text?: string }) {
+  const question = task.question;
+
+  function run(action: FleetTaskAction, body?: { text?: string }) {
+    return send(action, () => fleetApi.act(task.id, action, body));
+  }
+
+  async function answer(questionId: string, answers: FleetAnswer[], note: string) {
+    await send("reply", () => fleetApi.answerQuestion(task.id, questionId, answers, note));
+  }
+
+  async function send(action: FleetTaskAction, command: () => Promise<FleetTask>) {
     setBusy(action);
     setError("");
     setHeld("");
     try {
-      const updated = await fleetApi.act(task.id, action, body);
+      const updated = await command();
       putTask(updated);
       setReplying(false);
       setText("");
@@ -62,7 +73,11 @@ export default function FleetActions({ task, onDone, compact = false }: Props) {
       if (err instanceof FleetApiError && err.unauthorized) setNeedToken(true);
       const hold = mergeHoldText(t, err);
       if (hold) setHeld(hold);
-      else setError(err instanceof Error ? err.message : String(err));
+      else if (err instanceof FleetApiError && err.code === "question_stale") {
+        setError(t("fleet.question.stale"));
+        // The page shows a question that is gone: read the task again.
+        void fleetApi.getTask(task.id).then(putTask).catch(() => {});
+      } else setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(null);
     }
@@ -82,6 +97,19 @@ export default function FleetActions({ task, onDone, compact = false }: Props) {
 
   return (
     <div className="space-y-2" data-testid="fleet-actions">
+      {question && question.items.length > 0 && actions.includes("reply") && (
+        <FleetQuestionPanel
+          key={question.id}
+          question={question}
+          busy={busy !== null}
+          onSend={(answers, note) => void answer(question.id, answers, note)}
+        />
+      )}
+      {question?.fallback_reason && (
+        <p className="text-xs text-warning" data-testid="fleet-question-fallback">
+          {t("fleet.question.fallback", { reason: t(`fleet.question.why_${question.fallback_reason}`) })}
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         {actions.map((action) => (
           <button

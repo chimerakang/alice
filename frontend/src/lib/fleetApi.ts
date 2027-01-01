@@ -1,6 +1,7 @@
 // Client for /api/fleet/*.
 
 import type {
+  FleetAnswer,
   FleetAuditEntry,
   FleetCosts,
   FleetDiff,
@@ -16,8 +17,11 @@ import type {
   FleetMilestone,
   FleetProject,
   FleetProjectRequest,
+  FleetReviewSettings,
+  FleetReviewSettingsRequest,
   FleetTask,
   FleetTaskAction,
+  FleetTaskReviews,
   FleetAutoDelivery,
   FleetDelivery,
   FleetVerification,
@@ -181,6 +185,12 @@ export const fleetApi = {
   updateProject: (id: string, req: FleetProjectRequest) =>
     request<FleetProject>("PUT", `/api/fleet/projects/${enc(id)}`, req, true),
 
+  /** The project's independent AI review (#309). A change sends only the fields it means to set. */
+  getProjectReview: (id: string) => request<FleetReviewSettings>("GET", `/api/fleet/projects/${enc(id)}/review`),
+  setProjectReview: (id: string, change: FleetReviewSettingsRequest) =>
+    request<FleetReviewSettings>("PUT", `/api/fleet/projects/${enc(id)}/review`, change, true),
+  getTaskReviews: (id: string) => request<FleetTaskReviews>("GET", `/api/fleet/tasks/${enc(id)}/reviews`),
+
   listTasks: async (params: { project?: string; status?: string[]; limit?: number } = {}) =>
     (
       await request<{ tasks?: FleetTask[] }>(
@@ -195,6 +205,10 @@ export const fleetApi = {
   getProjectGitHub: (id: string) => request<FleetGitHubStatus>("GET", `/api/fleet/projects/${enc(id)}/github`),
   act: (id: string, action: FleetTaskAction, body?: { text?: string; ignore_budget?: boolean; reason?: string }) =>
     request<FleetTask>("POST", `/api/fleet/tasks/${enc(id)}/${action}`, body ?? {}, true),
+
+  /** Answers the question a task waits on; refused when that is no longer this one. */
+  answerQuestion: (id: string, question_id: string, answers: FleetAnswer[], text: string) =>
+    request<FleetTask>("POST", `/api/fleet/tasks/${enc(id)}/reply`, { question_id, answers, text }, true),
 
   getTaskEvents: (id: string, params: { afterId?: number; limit?: number; types?: string[] } = {}) =>
     request<FleetEventList>(

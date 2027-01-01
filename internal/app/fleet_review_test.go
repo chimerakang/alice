@@ -607,8 +607,8 @@ func TestFleetReviewGateAllows(t *testing.T) {
 
 // The reviewer session is fresh, reads only, and cannot reach secrets.
 func TestFleetReviewClaudeSession(t *testing.T) {
-	args := strings.Join(fleetReviewArgs("opus"), " ")
-	for _, want := range []string{"-p", "--allowedTools Read,Grep,Glob", "Bash", "Edit", "Write", "WebFetch", "Read(**/.env)", "--strict-mcp-config", "--model opus"} {
+	args := strings.Join(fleetReviewArgs("opus", []string{"/shared/format"}), " ")
+	for _, want := range []string{"-p", "--restricted", "--safe-mode", "--tools Read,Grep,Glob", "--permission-mode dontAsk", "--add-dir /shared/format", "--allowedTools Read,Grep,Glob", "Bash", "Edit", "Write", "WebFetch", "Read(**/.env)", "--strict-mcp-config", "--model opus"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("args lack %q: %s", want, args)
 		}
