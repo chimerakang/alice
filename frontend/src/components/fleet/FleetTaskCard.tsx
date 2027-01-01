@@ -4,25 +4,27 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Clock, Coins, GitPullRequest, Search, Ship } from "lucide-react";
 import StatusBadge from "@/components/StatusBadge";
+import FleetActions from "@/components/fleet/FleetActions";
+import FleetDependencyWait from "@/components/fleet/FleetDependencyWait";
 import LivenessDot from "@/components/fleet/LivenessDot";
 import { costUnpriced, firstLine, formatCost, formatDuration, formatTokenTotal, livenessStyle, statusLabelKey, statusTone, taskElapsedMs, waitingOnLabel } from "@/lib/fleet";
 import { useNow } from "@/hooks/useNow";
 import type { FleetTask } from "@/types/fleet";
 
-/** One task on the board. The whole card opens the task's page. */
+/**
+ * One task on the board. The card opens the task's page; what a waiting task
+ * waits on has links and buttons of its own, and so sits below that link.
+ */
 export default function FleetTaskCard({ task, showProject = true }: { task: FleetTask; showProject?: boolean }) {
   const { t } = useTranslation();
   const now = useNow();
   const ShapeIcon = task.shape === "scout" ? Search : Ship;
   return (
-    <Link
-      to={`/fleet/tasks/${task.id}`}
-      className={clsx(
-        "block rounded-lg border bg-surface/60 p-3 transition-colors hover:bg-surface-hover",
-        livenessStyle(task.liveness).ring,
-      )}
+    <div
+      className={clsx("rounded-lg border bg-surface/60 transition-colors hover:bg-surface-hover", livenessStyle(task.liveness).ring)}
       data-task-id={task.id}
     >
+    <Link to={`/fleet/tasks/${task.id}`} className="block p-3">
       <div className="flex items-center justify-between gap-2 mb-1.5">
         <StatusBadge variant={statusTone(task.status)} size="sm">
           {t(statusLabelKey(task))}
@@ -44,7 +46,7 @@ export default function FleetTaskCard({ task, showProject = true }: { task: Flee
           {t(`fleet.task.ended_outside_${task.ended_outside}_note`)}
         </p>
       ) : (
-        task.status_reason && <p className="mt-1 text-xs text-gray-500 line-clamp-2 break-words">{firstLine(task.status_reason)}</p>
+        task.status_reason && !task.dependency_wait && <p className="mt-1 text-xs text-gray-500 line-clamp-2 break-words">{firstLine(task.status_reason)}</p>
       )}
       {!!task.stale_days && (
         <p className="mt-1 text-xs text-warning" data-testid="stale-marker">
@@ -82,5 +84,12 @@ export default function FleetTaskCard({ task, showProject = true }: { task: Flee
         )}
       </div>
     </Link>
+      {task.dependency_wait && (
+        <div className="space-y-2 border-t border-gray-800 px-3 py-2">
+          <FleetDependencyWait wait={task.dependency_wait} compact />
+          <FleetActions task={task} compact />
+        </div>
+      )}
+    </div>
   );
 }

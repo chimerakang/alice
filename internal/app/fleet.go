@@ -254,6 +254,10 @@ type FleetService struct {
 	IssueSync  *FleetIssueSync
 	// Accept is the per-item acceptance log.
 	Accept *acceptStore
+	// Waits holds the ship tasks kept until their issue's dependencies are
+	// done. dispatchMu makes "is the issue taken?" and taking it one step.
+	Waits      *dependencyWaits
+	dispatchMu sync.Mutex
 	// Milestones works through whole GitHub milestones.
 	Milestones *milestoneBatches
 	// AutoDelivery carries review_ready tasks the rest of the way, when
@@ -416,6 +420,9 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 	}
 	deliverer.BeforeLanding = svc.checkAcceptanceBeforeLanding
 	svc.IssueSync.Acceptance = svc.Acceptance
+	if svc.Waits, err = newDependencyWaits(db); err != nil {
+		return nil, err
+	}
 	if err := svc.attachMilestones(db); err != nil {
 		return nil, err
 	}
@@ -451,7 +458,7 @@ func (f *FleetService) Start(ctx context.Context) error {
 
 	// Subscribe before the scheduler starts, so the events written while it
 	// recovers from the last shutdown are forwarded too.
-	events, err := f.Bus.Subscribe(ctx, fleet.EventFilter{Types: fleet.LifecycleEvents})
+	events, err := f.Bus.Subscribe(ctx, fleet.EventFilter{Types: fleetLifecycleEvents})
 	if err != nil {
 		f.cancel()
 		return fmt.Errorf("fleet: subscribe to events: %w", err)
@@ -472,6 +479,7 @@ func (f *FleetService) Start(ctx context.Context) error {
 	}
 	f.run("fleet.issue_sync", func() error { return f.IssueSync.Run(ctx, f.Bus) })
 	f.run("fleet.milestones", func() error { return f.Milestones.Run(ctx, f.Bus) })
+	f.run("fleet.dependency_waits", func() error { return f.runDependencyWaits(ctx) })
 	if f.Review != nil {
 		f.run("fleet.review", func() error { return f.Review.Run(ctx, f.Bus) })
 	}

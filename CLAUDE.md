@@ -67,4 +67,5 @@ Hermes planner/executor、plan-execute engine 的執行路徑與 `/hermes`、`/g
 - Fleet Ship 完成後的獨立 AI Code Review（`ai_review` binding、`FleetReviewPassed`）：讀 [`docs/FLEET_REVIEW.md`](docs/FLEET_REVIEW.md)
 - local-only 任務推送後的 issue 回寫與複查：讀 [`docs/FLEET_ISSUE_SYNC.md`](docs/FLEET_ISSUE_SYNC.md)
 - 合併被 PR 檢查（CI）擋下、緩衝時間與 `skip_merge_checks`：讀 [`docs/FLEET_MERGE_CHECKS.md`](docs/FLEET_MERGE_CHECKS.md)
+- 單筆派工的相依等待（`waiting_dependency`、`dependency_wait`）：讀 [`docs/FLEET_DEPENDENCY_WAIT.md`](docs/FLEET_DEPENDENCY_WAIT.md)
 - Dashboard、WebSocket、Storage、Git integration：讀 [`docs/DASHBOARD.md`](docs/DASHBOARD.md)、[`docs/WEBSOCKET_REALTIME.md`](docs/WEBSOCKET_REALTIME.md)、[`docs/STORAGE_PERSISTENCE.md`](docs/STORAGE_PERSISTENCE.md)、[`docs/GIT_INTEGRATION.md`](docs/GIT_INTEGRATION.md)

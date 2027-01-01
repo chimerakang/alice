@@ -58,8 +58,9 @@ export function isFinished(status: FleetStatus): boolean {
 
 export type FleetTone = "success" | "error" | "warning" | "info" | "neutral";
 
-/** The i18n key of the task's status label; a task ended by a closed issue has its own. */
-export function statusLabelKey(task: Pick<FleetTask, "status" | "ended_outside">): string {
+/** The i18n key of the task's status label; one waiting on dependencies or ended by a closed issue has its own. */
+export function statusLabelKey(task: Pick<FleetTask, "status" | "ended_outside" | "dependency_wait">): string {
+  if (task.dependency_wait) return "fleet.wait.label";
   return task.ended_outside === "issue_closed" ? "fleet.task.ended_outside_issue_closed" : `fleet.status.${task.status}`;
 }
 
@@ -190,6 +191,10 @@ export function describeEvent(event: FleetEvent): string {
       const reason = str("reason");
       const arrow = str("from") ? `${str("from")} → ${str("to")}` : str("to");
       return reason ? `${arrow} · ${reason}` : arrow;
+    }
+    case "dependency.waiting": {
+      const blockers = Array.isArray(p.blockers) ? (p.blockers as { issue?: number }[]) : [];
+      return [blockers.map((b) => `#${b.issue}`).join(", "), str("state"), firstLine(str("detail"))].filter(Boolean).join(" · ");
     }
     case "liveness":
       return `${str("from")} → ${str("to")}`;

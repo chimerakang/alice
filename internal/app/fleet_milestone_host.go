@@ -99,6 +99,8 @@ type milestoneIssue struct {
 	State       string
 	StateReason string
 	Labels      []string
+	// URL is the issue's web address.
+	URL string
 	// Milestone is zero for an issue without one.
 	Milestone      int
 	MilestoneTitle string
@@ -126,6 +128,7 @@ type ghRESTIssue struct {
 	Body        string `json:"body"`
 	State       string `json:"state"`
 	StateReason string `json:"state_reason"`
+	HTMLURL     string `json:"html_url"`
 	Labels      []struct {
 		Name string `json:"name"`
 	} `json:"labels"`
@@ -139,7 +142,7 @@ type ghRESTIssue struct {
 }
 
 func (r ghRESTIssue) issue() milestoneIssue {
-	out := milestoneIssue{Number: r.Number, Title: r.Title, Body: r.Body, State: r.State, StateReason: r.StateReason}
+	out := milestoneIssue{Number: r.Number, Title: r.Title, Body: r.Body, State: r.State, StateReason: r.StateReason, URL: r.HTMLURL}
 	for _, l := range r.Labels {
 		out.Labels = append(out.Labels, l.Name)
 	}

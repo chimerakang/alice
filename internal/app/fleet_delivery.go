@@ -565,6 +565,10 @@ func (f *FleetService) Delivery(ctx context.Context, taskID string) (fleetDelive
 	if err != nil {
 		return fleetDelivery{}, err
 	}
+	if task.Status == fleetStatusWaiting {
+		// To a client it is a queued task; nothing has been delivered.
+		task.Status = fleet.StatusQueued
+	}
 	in := fleetDeliveryInput{Task: task}
 	var after int64
 	for page := 0; page < 100; page++ {

@@ -55,7 +55,35 @@ export interface FleetBlockedAction {
  items: string[];
 }
 
+/** Why one issue holds a task back; also why the task as a whole waits. */
+export type FleetDependencyState =
+  | "open"
+  | "not_completed"
+  | "cycle"
+  | "self"
+  | "not_landed"
+  | "issue_busy"
+  | "unknown";
+
+export interface FleetDependencyBlocker {
+  issue: number;
+  state: FleetDependencyState;
+  detail: string;
+  /** The issue's address on GitHub, or "" when it is not known. */
+  url: string;
+}
+
+export interface FleetDependencyWait {
+  state: FleetDependencyState;
+  blockers: FleetDependencyBlocker[];
+  detail: string;
+  since: string | null;
+  checked_at: string | null;
+}
+
 export interface FleetTask {
+  /** Set while a queued task is kept for the issues it depends on; it cannot run until then. */
+  dependency_wait?: FleetDependencyWait | null;
   startup_recovered?: boolean;
   startup_resume_capped?: boolean;
  /** Commands permitted by the backend for the current acceptance state. */
@@ -415,6 +443,7 @@ export interface FleetCosts {
 }
 
 export type FleetTaskAction =
+  | "recheck"
   | "cancel"
   | "retry"
   | "reply"

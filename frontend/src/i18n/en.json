@@ -882,6 +882,25 @@
       "failed": "Failed",
       "cancelled": "Cancelled"
     },
+    "wait": {
+      "label": "Waiting on dependencies",
+      "waits_on": "Waits on",
+      "checked_at": "Last checked {{time}}",
+      "state_open": "Starts by itself once the issues below are done.",
+      "state_not_completed": "An issue it depends on was closed without being done. Finish or reopen that issue, or remove the dependency line from this one.",
+      "state_cycle": "The issues depend on each other in a cycle, so none can start. Remove one of the dependency lines.",
+      "state_self": "The issue lists itself as a dependency. Remove that line from the issue.",
+      "state_not_landed": "The issues are done, but their work is not in the target branch yet. Starts once it is.",
+      "state_issue_busy": "Another task is handling this issue. Starts only after that one ends.",
+      "state_unknown": "The dependencies could not be confirmed, so it is not started. Checked again automatically.",
+      "blocker_open": "not done yet",
+      "blocker_not_completed": "closed without being done",
+      "blocker_cycle": "dependency cycle",
+      "blocker_self": "depends on itself",
+      "blocker_not_landed": "not in the target branch yet",
+      "blocker_issue_busy": "handled by another task",
+      "blocker_unknown": "could not be confirmed"
+    },
     "shape": {
       "ship": "Ship",
       "scout": "Scout"
@@ -925,6 +944,7 @@
       "show_all": "Show all {{count}}"
     },
     "actions": {
+      "recheck": "Check again",
       "finish_evidence": "Finish evidence review",
       "approve": "Approve",
       "merge": "Merge",
@@ -980,7 +1000,6 @@
       "error_too_many": "At most {{max}} tasks can be dispatched at once.",
       "no_verify_warning": "This project has no verify commands, so finished ship tasks are not checked.",
       "error_no_verify_commands": "Not dispatched: the project has no verify commands. Add them in project settings first, or dispatch a scout instead.",
-      "error_dependency_open": "Not dispatched: the issue says it depends on issues that are still open ({{detail}}). Dispatch it once they are done, or remove that line from the issue body. A scout is not held by this.",
       "error_repeat_no_output": "Not dispatched: the last ship task for this issue finished with no change at all ({{detail}}). The same task again is likely to end the same way; look at that task's record first, or dispatch a scout.",
       "repeat_anyway": "Dispatch anyway ({{count}})",
       "github_section": "GitHub",
@@ -992,6 +1011,7 @@
       "github_epic_placeholder": "Pick an epic to add this issue to",
       "github_issue_created": "GitHub issue #{{number}} created.",
       "rerouted_scout": "{{issues}} is marked as research, so a scout task was dispatched instead. It will not change any code. If it does call for a code change, remove the issue's research label or the [Research] marker in its title and dispatch again.",
+      "kept_waiting": "{{issues}} depends on unfinished issues, so its task is kept in the Queued column and starts by itself once they are done.",
       "github_epic_warning": "Warning: {{message}}",
       "github_kind_issue": "Ordinary issue (dispatched as a task)",
       "github_kind_epic": "Epic (planning container, no task)",

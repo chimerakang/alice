@@ -528,7 +528,7 @@ func (t *TelegramBot) handleFleetCallback(key chatKey, userID int64, queryID, da
 	var err error
 	switch action {
 	case fleetActCancel:
-		_, err = cmd.Cancel(ctx, actor, taskID, "")
+		_, err = t.fleet.Cancel(ctx, actor, taskID, "")
 	case fleetActRetry:
 		_, err = fleetCommanderRetry(ctx, t.fleet, actor, taskID)
 	case fleetOpFinishEvidence:

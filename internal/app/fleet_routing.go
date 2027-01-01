@@ -355,6 +355,10 @@ func fleetCommanderDispatch(ctx context.Context, svc *FleetService, actor fleet.
 	if len(confirm) > 0 {
 		opts = confirm[0]
 	}
+	// Work already kept for its dependencies is not chosen a model again.
+	if task, ok, err := svc.reuseWaiting(ctx, req, opts); ok || err != nil {
+		return task, err
+	}
 	toolReport, err := svc.toolsGate(ctx, req.ProjectID)
 	if err != nil {
 		return fleet.Task{}, err

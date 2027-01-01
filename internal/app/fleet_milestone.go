@@ -495,6 +495,10 @@ func (m *milestoneBatches) classify(batch milestoneBatch, issue milestoneIssue, 
 		it.State, it.Reason = itemExcluded, reasonLabel
 	case task != nil:
 		switch task.Status {
+		case fleetStatusWaiting:
+			// Dispatched on its own; it starts by itself and takes no slot
+			// until then. The batch must not queue the issue a second time.
+			it.State, it.Reason, it.Waiting = itemWaiting, reasonDependency, it.DependsOn
 		case fleet.StatusQueued, fleet.StatusRunning, fleet.StatusVerifying:
 			it.State = itemActive
 		case fleet.StatusDone:
@@ -541,49 +545,30 @@ func (m *milestoneBatches) applyDependencies(ctx context.Context, project fleet.
 		outside[n] = issue
 		return issue, nil
 	}
-	// reaches reports whether following open dependencies from n leads to goal.
-	var reaches func(n, goal int, seen map[int]bool) bool
-	reaches = func(n, goal int, seen map[int]bool) bool {
-		issue, ok := inScope[n]
-		if !ok || issue.closed() || seen[n] {
-			return false
-		}
-		seen[n] = true
-		for _, dep := range parseDependencies(issue.Body, m.Config.DependencyMarkers) {
-			if dep == goal || reaches(dep, goal, seen) {
-				return true
-			}
-		}
-		return false
-	}
+	follow := func(n int) bool { _, ok := inScope[n]; return ok }
 
 	for _, it := range items {
 		if it.State != itemReady {
 			continue
 		}
+		unmet := judgeDependencies(it.Issue, inScope[it.Issue].Body, m.Config.DependencyMarkers, lookup, follow)
 		var dropped []int
-		for _, n := range it.DependsOn {
-			if n == it.Issue {
-				continue
-			}
-			dep, err := lookup(n)
-			if err != nil {
-				return err
-			}
-			switch {
-			case dep.completed():
-			case dep.closed():
-				dropped = append(dropped, n)
-			default:
-				it.Waiting = append(it.Waiting, n)
+		for _, dep := range unmet {
+			switch dep.State {
+			case dependencyUnknown:
+				return dep.err
+			case dependencyNotCompleted:
+				dropped = append(dropped, dep.Issue)
+			case dependencyOpen, dependencyCycle:
+				it.Waiting = append(it.Waiting, dep.Issue)
 			}
 		}
-		switch {
-		case reaches(it.Issue, it.Issue, map[int]bool{}):
+		switch dependencyState(unmet) {
+		case dependencySelf, dependencyCycle:
 			it.State, it.Reason = itemHeld, reasonCycle
-		case len(dropped) > 0:
+		case dependencyNotCompleted:
 			it.State, it.Reason, it.Waiting = itemHeld, reasonDependencyClosed, dropped
-		case len(it.Waiting) > 0:
+		case dependencyOpen:
 			it.State, it.Reason = itemWaiting, reasonDependency
 		}
 	}

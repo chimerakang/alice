@@ -46,7 +46,6 @@ export function dispatchRefusal(err: unknown, t: TFunction): string {
   const message = err instanceof Error ? err.message : String(err);
   if (!(err instanceof FleetApiError)) return message;
   if (err.code === "no_verify_commands") return t("fleet.dispatch.error_no_verify_commands");
-  if (err.code === "dependency_open") return t("fleet.dispatch.error_dependency_open", { detail: message });
   if (err.code === "repeat_no_output") return t("fleet.dispatch.error_repeat_no_output", { detail: message });
   return message;
 }
@@ -64,7 +63,7 @@ export default function FleetDispatchForm({ projects, defaultProject = "", onClo
   const [loadedIssues, setLoadedIssues] = useState<IssueList | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [results, setResults] = useState<{ ok: number; failed: string[]; rerouted: string[]; issueNumber?: number; warning?: string } | null>(null);
+  const [results, setResults] = useState<{ ok: number; failed: string[]; rerouted: string[]; waiting: string[]; issueNumber?: number; warning?: string } | null>(null);
   // Requests refused because the issue's last task delivered nothing; the owner may send them anyway.
   const [repeatable, setRepeatable] = useState<FleetDispatchRequest[]>([]);
   const [needToken, setNeedToken] = useState(false);
@@ -195,6 +194,8 @@ export default function FleetDispatchForm({ projects, defaultProject = "", onClo
     const refusedRepeats: FleetDispatchRequest[] = [];
     // Issues asked for as ship tasks that the server queued as scouts.
     const rerouted: string[] = [];
+    // Issues whose task is kept until what they depend on is done.
+    const waiting: string[] = [];
     let issueNumber: number | undefined;
     let warning: string | undefined;
     // One at a time: a refusal for one task must not hide the others, and
@@ -207,6 +208,7 @@ export default function FleetDispatchForm({ projects, defaultProject = "", onClo
         if ((req.shape ?? "ship") === "ship" && task.shape === "scout") {
           rerouted.push(task.issue_number ? `#${task.issue_number}` : task.id);
         }
+        if (task.dependency_wait) waiting.push(`#${task.issue_number}`);
         if (task.issue_url && task.issue_number) issueNumber = task.issue_number;
         if (task.warning) warning = task.warning;
       } catch (err) {
@@ -222,14 +224,14 @@ export default function FleetDispatchForm({ projects, defaultProject = "", onClo
       }
     }
     setBusy(false);
-    setResults({ ok, failed, rerouted, issueNumber, warning });
+    setResults({ ok, failed, rerouted, waiting, issueNumber, warning });
     setRepeatable(refusedRepeats);
     if (failed.length === 0) {
       setGoal("");
       setBatch("");
       setPicked([]);
-      // Stay open when something was rerouted, so the note is seen.
-      if (mode !== "issues" && rerouted.length === 0) onClose();
+      // Stay open when something was rerouted or kept waiting, so the note is seen.
+      if (mode !== "issues" && rerouted.length === 0 && waiting.length === 0) onClose();
     }
   }
 
@@ -464,6 +466,11 @@ export default function FleetDispatchForm({ projects, defaultProject = "", onClo
           {results.rerouted.length > 0 && (
             <p className="text-warning break-words" data-testid="dispatch-rerouted">
               {t("fleet.dispatch.rerouted_scout", { issues: results.rerouted.join(", ") })}
+            </p>
+          )}
+          {results.waiting.length > 0 && (
+            <p className="text-warning break-words" data-testid="dispatch-waiting">
+              {t("fleet.dispatch.kept_waiting", { issues: results.waiting.join(", ") })}
             </p>
           )}
           {results.issueNumber != null && (

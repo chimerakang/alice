@@ -27,9 +27,9 @@ func (t *TelegramBot) fleetCompat(ctx context.Context, key chatKey, userID int64
 			return false
 		}
 		return t.fleetCompatAct(ctx, key, userID, command, parts, "/fleet tasks",
-			[]fleet.Status{fleet.StatusRunning, fleet.StatusVerifying, fleet.StatusQueued},
+			[]fleet.Status{fleet.StatusRunning, fleet.StatusVerifying, fleet.StatusQueued, fleetStatusWaiting},
 			func(id string) error {
-				_, err := t.fleet.Commander.Cancel(ctx, fleetActor(userID), id, "")
+				_, err := t.fleet.Cancel(ctx, fleetActor(userID), id, "")
 				return err
 			}, "fleet_compat_cancelled")
 	case "/retry":

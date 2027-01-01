@@ -9,6 +9,7 @@ import StatusBadge from "@/components/StatusBadge";
 import TimelineEntry from "@/components/TimelineEntry";
 import ToolCallGantt from "@/components/ToolCallGantt";
 import FleetDecisionContext from "@/components/fleet/FleetDecisionContext";
+import FleetDependencyWait from "@/components/fleet/FleetDependencyWait";
 import FleetToolsPanel from "@/components/fleet/FleetToolsPanel";
 import FleetDeliverySummary from "@/components/fleet/FleetDeliverySummary";
 import FleetAutoDeliveryPanel from "@/components/fleet/FleetAutoDeliveryPanel";
@@ -235,7 +236,8 @@ export default function FleetTaskPage() {
             {t(`fleet.task.ended_outside_${task.ended_outside}_note`)}
           </p>
         )}
-        {task.status_reason && !needsDecision && <p className="text-sm text-gray-400 break-words">{task.status_reason}</p>}
+        {task.dependency_wait && <FleetDependencyWait wait={task.dependency_wait} />}
+        {task.status_reason && !needsDecision && !task.dependency_wait && <p className="text-sm text-gray-400 break-words">{task.status_reason}</p>}
         {task.waiting_on_task && (
           <p className="text-sm text-warning break-words" data-testid="serial-wait">
             {t("fleet.task.serial_wait", { task: waitingOnLabel(task) })}{" "}

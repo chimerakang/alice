@@ -112,8 +112,8 @@ message FleetTask {
   bool startup_recovered = 34;
   bool startup_resume_capped = 35;
   // The commands the fleet accepts for this task right now, in display
-  // order: "cancel", "retry", "reply", "approve", "merge", "pass" or
-  // "discard". Clients show these and no others; the fleet checks again when
+  // order: "recheck", "cancel", "retry", "reply", "approve", "merge", "pass"
+  // or "discard". Clients show these and no others; the fleet checks again when
   // a command arrives.
   repeated string actions = 36;
   // Commands the task's status would usually offer but that are not
@@ -131,6 +131,35 @@ message FleetTask {
   // issue was closed, "pr_merged" for one finished because its pull request
   // was merged. Empty otherwise.
   string ended_outside = 41;
+  // Set on a queued ship task that is kept until the issues its own issue
+  // depends on are done. It is not executable: it takes no slot and runs no
+  // agent. Absent on a queued task that only waits for a slot.
+  FleetDependencyWait dependency_wait = 42;
+}
+
+// FleetDependencyWait is why a task cannot start yet.
+message FleetDependencyWait {
+  // The reason that matters most, one of the blockers' states. "unknown" when
+  // GitHub or the repository could not be read.
+  string state = 1;
+  // Every issue that holds the task back.
+  repeated FleetDependencyBlocker blockers = 2;
+  // More about the reason, e.g. the read error.
+  string detail = 3;
+  google.protobuf.Timestamp since = 4;
+  google.protobuf.Timestamp checked_at = 5;
+}
+
+// FleetDependencyBlocker is one issue that holds a task back.
+message FleetDependencyBlocker {
+  int32 issue = 1;
+  // "open", "not_completed" (closed without being done), "cycle", "self",
+  // "not_landed" (done, but not in the target branch yet), "issue_busy"
+  // (another task handles the waiting issue itself) or "unknown".
+  string state = 2;
+  string detail = 3;
+  // The issue's web address, or empty when it is not known.
+  string url = 4;
 }
 
 // FleetBlockedAction is a command that cannot be carried out right now.

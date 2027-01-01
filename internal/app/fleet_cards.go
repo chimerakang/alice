@@ -382,6 +382,7 @@ func fleetCardFingerprint(text string, buttons [][]fleetButton) string {
 // fleetStatusEmoji marks each status on a card.
 var fleetStatusEmoji = map[fleet.Status]string{
 	fleet.StatusQueued:        "🕓",
+	fleetStatusWaiting:        "⏳",
 	fleet.StatusRunning:       "🏃",
 	fleet.StatusVerifying:     "🔎",
 	fleet.StatusReviewReady:   "👀",
@@ -410,7 +411,9 @@ func (m *fleetCardManager) render(ctx context.Context, chatID int64, task fleet.
 		b.WriteString("\n")
 		b.WriteString(line)
 	}
-	if line := m.actionLine(loc, task, action); line != "" {
+	if wait, ok := m.Fleet.waitOf(ctx, task); ok {
+		b.WriteString("\n▸ " + fleetWaitLine(loc, wait))
+	} else if line := m.actionLine(loc, task, action); line != "" {
 		b.WriteString("\n▸ ")
 		b.WriteString(line)
 	}
@@ -468,6 +471,13 @@ func (m *fleetCardManager) render(ctx context.Context, chatID int64, task fleet.
 	return b.String(), m.buttons(loc, task, card, confirm, set)
 }
 
+// fleetWaitLine says what a waiting task waits on.
+func fleetWaitLine(loc func(string, map[string]string) string, wait dependencyWait) string {
+	return loc("fleet_card_wait_"+wait.State, map[string]string{
+		"{issues}": issueRefs(dependencyIssues(wait.Blockers)), "{detail}": wait.Detail,
+	})
+}
+
 // actionLine is the card's one-line account of what is happening.
 func (m *fleetCardManager) actionLine(loc func(string, map[string]string) string, task fleet.Task, action string) string {
 	switch task.Status {
@@ -501,7 +511,7 @@ func (m *fleetCardManager) buttons(loc func(string, map[string]string) string, t
 
 	var row []fleetButton
 	switch task.Status {
-	case fleet.StatusQueued, fleet.StatusRunning, fleet.StatusVerifying:
+	case fleetStatusWaiting, fleet.StatusQueued, fleet.StatusRunning, fleet.StatusVerifying:
 		row = append(row, act(fleetActCancel))
 	case fleet.StatusReviewReady:
 		row = append(row, act(fleetActApprove), act(fleetActMerge), act(fleetOpFinishEvidence), act(fleetActDiscard))

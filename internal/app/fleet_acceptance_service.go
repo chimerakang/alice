@@ -195,6 +195,10 @@ func (f *FleetService) SeedCriteria(ctx context.Context, taskID, source string, 
 // A ship task for an issue whose last ship task delivered nothing is refused
 // with errIssueRepeatNoOutput: the same task again is likely to end the same
 // way. DispatchIssueWith and ConfirmRepeat let it through.
+//
+// A ship task for an issue that depends on unfinished ones is stored with
+// status fleetStatusWaiting and starts by itself once they are done (see
+// fleet_dependency_wait.go). Asking again returns the same task.
 func (f *FleetService) DispatchIssue(ctx context.Context, actor fleet.Actor, req fleet.DispatchRequest) (fleet.Task, error) {
 	return f.DispatchIssueWith(ctx, actor, req, fleetDispatchOptions{})
 }
@@ -205,6 +209,10 @@ type fleetDispatchOptions struct {
 	// ConfirmRepeat dispatches a ship task for an issue even though the last
 	// one for it delivered nothing.
 	ConfirmRepeat bool
+	// NoWait refuses a ship task whose issue depends on unfinished ones with
+	// an issueDependencyError, instead of keeping it until they are done. A
+	// milestone batch does its own waiting.
+	NoWait bool
 }
 
 // DispatchIssueWith is DispatchIssue with the owner's confirmations.
@@ -217,6 +225,9 @@ func (f *FleetService) DispatchIssueWith(ctx context.Context, actor fleet.Actor,
 	}
 	if strings.TrimSpace(actor.ID) == "" {
 		return fleet.Task{}, fleet.ErrNoActor
+	}
+	if task, ok, err := f.reuseWaiting(ctx, req, opts); ok || err != nil {
+		return task, err
 	}
 	project, err := f.Store.GetProject(ctx, req.ProjectID)
 	if err != nil {
@@ -243,21 +254,32 @@ func (f *FleetService) DispatchIssueWith(ctx context.Context, actor fleet.Actor,
 			}
 		}
 	}
+	var unmet []issueDependency
 	if req.Shape == "" || req.Shape == fleet.ShapeShip {
-		if err := f.checkIssueDependencies(ctx, project, req.Issue, issue); err != nil {
-			return fleet.Task{}, err
+		unmet = f.newDependencyPass(project).unmet(ctx, req.Issue, issue.Body, !opts.NoWait)
+		if ctx.Err() != nil {
+			return fleet.Task{}, ctx.Err()
+		}
+		if len(unmet) > 0 && opts.NoWait {
+			if err := dependencyError(req.Issue, unmet); err != nil {
+				return fleet.Task{}, err
+			}
+			return fleet.Task{}, &issueDependencyError{Issue: req.Issue, Waiting: dependencyIssues(unmet)}
 		}
 	}
-	busy, err := f.Store.ListTasks(ctx, fleet.TaskFilter{ProjectID: req.ProjectID, Statuses: []fleet.Status{
-		fleet.StatusQueued, fleet.StatusRunning, fleet.StatusVerifying, fleet.StatusReviewReady, fleet.StatusNeedsDecision,
-	}})
+	// From here to the stored task, no other dispatch may take the issue.
+	f.dispatchMu.Lock()
+	defer f.dispatchMu.Unlock()
+	o, taken, err := f.busyTask(ctx, req.ProjectID, req.Issue, "")
 	if err != nil {
 		return fleet.Task{}, err
 	}
-	for _, o := range busy {
-		if o.Source.Kind == fleet.SourceIssue && o.Source.IssueNumber == req.Issue {
-			return fleet.Task{}, fmt.Errorf("%w: #%d is being handled by task %s (%s)", fleet.ErrIssueBusy, req.Issue, o.ID, o.Status)
+	if taken {
+		if o.Status == fleetStatusWaiting && req.Shape != fleet.ShapeScout && !opts.NoWait {
+			// The same request arrived twice at once.
+			return o, nil
 		}
+		return fleet.Task{}, fmt.Errorf("%w: #%d is being handled by task %s (%s)", fleet.ErrIssueBusy, req.Issue, o.ID, o.Status)
 	}
 	if (req.Shape == "" || req.Shape == fleet.ShapeShip) && !opts.ConfirmRepeat {
 		last, empty, err := f.lastShipDeliveredNothing(ctx, req.ProjectID, req.Issue)
@@ -269,19 +291,21 @@ func (f *FleetService) DispatchIssueWith(ctx context.Context, actor fleet.Actor,
 		}
 	}
 	criteria := openCriteria(issue)
-	task, err := f.Store.CreateTask(ctx, fleet.NewTask{
+	in := fleet.NewTask{
 		ProjectID: req.ProjectID, Shape: req.Shape, Model: req.Model, Priority: req.Priority, Budget: req.Budget,
 		Goal:   fleetDispatchGoal(req.Shape, acceptanceGoal(req.Issue, issue, criteria)),
 		Source: fleet.Source{Kind: fleet.SourceIssue, IssueNumber: req.Issue},
-	})
+	}
+	if len(unmet) > 0 {
+		// Its acceptance items are recorded when it is released: the issue
+		// may be edited until then.
+		return f.waitOnDependencies(ctx, project, in, unmet)
+	}
+	task, err := f.Store.CreateTask(ctx, in)
 	if err != nil {
 		return fleet.Task{}, err
 	}
-	items := make([]map[string]string, 0, len(criteria))
-	for _, c := range criteria {
-		items = append(items, map[string]string{"id": c.ID, "text": c.Text})
-	}
-	_, _ = f.Store.AppendEvent(ctx, task.ID, fleet.EventIssueLinked, map[string]any{"number": req.Issue, "title": issue.Title, "items": items})
+	_, _ = f.Store.AppendEvent(ctx, task.ID, fleet.EventIssueLinked, issueLinkPayload(req.Issue, issue, criteria))
 	if rerouted != "" {
 		_, _ = f.Store.AppendEvent(ctx, task.ID, fleetEventDispatchRerouted, map[string]any{
 			"from": fleet.ShapeShip, "to": fleet.ShapeScout, "reason": issueGateReasonResearch, "matched": rerouted,
@@ -356,11 +380,8 @@ func (f *FleetService) lastShipDeliveredNothing(ctx context.Context, projectID s
 	return last, false, nil
 }
 
-// errIssueDependencyOpen is what a refused dispatch matches when the issue
-// says it depends on issues that are still open.
-var errIssueDependencyOpen = errors.New("fleet: issue depends on open issues")
-
-// issueDependencyError names the open issues a dispatch waits on.
+// issueDependencyError refuses a dispatch whose issue depends on unfinished
+// ones when the caller does its own waiting (fleetDispatchOptions.NoWait).
 type issueDependencyError struct {
 	Issue   int
 	Waiting []int
@@ -370,8 +391,6 @@ func (e *issueDependencyError) Error() string {
 	return fmt.Sprintf("#%d waits on %s", e.Issue, issueRefs(e.Waiting))
 }
 
-func (e *issueDependencyError) Is(target error) bool { return target == errIssueDependencyOpen }
-
 // issueRefs writes issue numbers as "#1, #2".
 func issueRefs(numbers []int) string {
 	refs := make([]string, len(numbers))
@@ -379,32 +398,6 @@ func issueRefs(numbers []int) string {
 		refs[i] = "#" + strconv.Itoa(n)
 	}
 	return strings.Join(refs, ", ")
-}
-
-// checkIssueDependencies refuses a ship task for an issue whose body says it
-// depends on issues that are still open: the task would start from a base
-// without their work. The body's lines are read as a milestone batch reads
-// them (see fleetMilestoneConfig.DependencyMarkers), so a single dispatch
-// and a batch agree on what waits. A dependency closed for any reason no
-// longer holds the issue: nothing more will come from it.
-func (f *FleetService) checkIssueDependencies(ctx context.Context, project fleet.Project, number int, issue *ghissue.IssueContext) error {
-	var waiting []int
-	for _, dep := range parseDependencies(issue.Body, f.Config.Milestone.withDefaults().DependencyMarkers) {
-		if dep == number {
-			continue
-		}
-		other, err := f.issueFetcher().Fetch(ctx, project.RepoPath, dep)
-		if err != nil {
-			return fmt.Errorf("fleet: read #%d, which #%d depends on: %w", dep, number, err)
-		}
-		if !strings.EqualFold(strings.TrimSpace(other.State), "closed") {
-			waiting = append(waiting, dep)
-		}
-	}
-	if len(waiting) > 0 {
-		return &issueDependencyError{Issue: number, Waiting: waiting}
-	}
-	return nil
 }
 
 // fleetEventDispatchRerouted records a task queued in another shape than the

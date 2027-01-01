@@ -22,6 +22,7 @@ const (
 	fleetOpPass           = "pass"
 	fleetOpDiscard        = "discard"
 	fleetOpFinishEvidence = "finish_evidence"
+	fleetOpRecheck        = "recheck"
 )
 
 // Why a command is not possible now.
@@ -80,7 +81,7 @@ type fleetActionError struct {
 var errFleetActionUnavailable = errors.New("fleet action unavailable")
 
 func (e *fleetActionError) Error() string {
-	msg := fmt.Sprintf("%s is not possible for a %s task: %s", e.Block.Action, e.Status, e.Block.Reason)
+	msg := fmt.Sprintf("%s is not possible for a %s task: %s", e.Block.Action, fleetWireStatus(e.Status), e.Block.Reason)
 	if len(e.Block.Items) > 0 {
 		msg += " (" + strings.Join(e.Block.Items, ", ") + ")"
 	}
@@ -119,6 +120,8 @@ func fleetTaskActions(in fleetActionInput) fleetActionSet {
 	}
 
 	switch task.Status {
+	case fleetStatusWaiting:
+		allow(fleetOpRecheck, fleetOpCancel)
 	case fleet.StatusQueued, fleet.StatusRunning, fleet.StatusVerifying:
 		allow(fleetOpCancel)
 	case fleet.StatusReviewReady:
@@ -338,13 +341,25 @@ func fleetBlockVars(loc func(string, map[string]string) string, b fleetActionBlo
 // audit side effect (which could accidentally perform the command).
 func (f *FleetService) CheckActorAction(ctx context.Context, actor fleet.Actor, taskID, action string) (fleet.Task, fleetActionSet, error) {
 	task, set, err := f.CheckAction(ctx, taskID, action)
-	if err != nil && task.ID != "" && f.Accept != nil {
-		_, auditErr := f.Accept.db.ExecContext(ctx, `INSERT INTO fleet_audit
-   (actor,via,command,project_id,task_id,detail,ok,error,created_at)
-   VALUES (?,?,?,?,?,?,?,?,?)`, actor.ID, actor.Via, action, task.ProjectID, taskID, "", false, err.Error(), time.Now().UnixMilli())
-		if auditErr != nil {
-			log.Printf("[fleet] record refused action audit: %v", auditErr)
-		}
+	if err != nil && task.ID != "" {
+		f.auditAction(ctx, actor, action, task, taskID, "", err)
 	}
 	return task, set, err
+}
+
+// auditAction records a command that did not go through the Commander.
+func (f *FleetService) auditAction(ctx context.Context, actor fleet.Actor, action string, task fleet.Task, taskID, detail string, cause error) {
+	if f.Accept == nil {
+		return
+	}
+	message := ""
+	if cause != nil {
+		message = cause.Error()
+	}
+	_, err := f.Accept.db.ExecContext(context.WithoutCancel(ctx), `INSERT INTO fleet_audit
+   (actor,via,command,project_id,task_id,detail,ok,error,created_at)
+   VALUES (?,?,?,?,?,?,?,?,?)`, actor.ID, actor.Via, action, task.ProjectID, taskID, fleetClip(detail, 500), cause == nil, message, time.Now().UnixMilli())
+	if err != nil {
+		log.Printf("[fleet] record audit of %s: %v", action, err)
+	}
 }

@@ -215,9 +215,6 @@ func fleetErrorStatus(err error) (int, string) {
 	case errors.Is(err, fleet.ErrNoVerifyCommands):
 		// Its own code, so the dashboard can say where to set them.
 		return http.StatusConflict, "no_verify_commands"
-	case errors.Is(err, errIssueDependencyOpen):
-		// Its own code, so the dashboard can say what the issue waits on.
-		return http.StatusConflict, "dependency_open"
 	case errors.Is(err, errIssueRepeatNoOutput):
 		// Its own code, so the dashboard can offer to dispatch anyway.
 		return http.StatusConflict, "repeat_no_output"
@@ -347,7 +344,7 @@ func fleetTaskProto(t fleet.Task, projectName string) *alicev1.FleetTask {
 		TrustMode:      string(t.TrustMode),
 		Model:          t.Model,
 		Priority:       int32(t.Priority),
-		Status:         string(t.Status),
+		Status:         fleetWireStatus(t.Status),
 		StatusReason:   t.StatusReason,
 		Liveness:       string(t.Liveness),
 		Branch:         t.Branch,
@@ -425,7 +422,7 @@ func (wi *WebInterface) fleetTopics() []topicBinding {
 // ── queries ──────────────────────────────────────────────────────────────────
 
 func (wi *WebInterface) fleetDigest(ctx context.Context, svc *FleetService, _ *http.Request) (proto.Message, error) {
-	d, err := svc.Commander.Digest(ctx)
+	d, err := svc.Digest(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -477,10 +474,14 @@ func (wi *WebInterface) fleetListTasks(ctx context.Context, svc *FleetService, r
 	filter := fleet.TaskFilter{ProjectID: strings.TrimSpace(r.URL.Query().Get("project")), Limit: limit}
 	for _, s := range fleetListParam(r, "status") {
 		status := fleet.Status(s)
-		if !status.Valid() {
+		if !status.Valid() && status != fleetStatusWaiting {
 			return nil, fleetBadRequest("unknown status " + strconv.Quote(s))
 		}
 		filter.Statuses = append(filter.Statuses, status)
+		if status == fleet.StatusQueued {
+			// Clients see a waiting task as a queued one.
+			filter.Statuses = append(filter.Statuses, fleetStatusWaiting)
+		}
 	}
 	tasks, err := svc.Commander.ListTasks(ctx, filter)
 	if err != nil {
@@ -495,6 +496,7 @@ func (wi *WebInterface) fleetListTasks(ctx context.Context, svc *FleetService, r
 		fleetAnnotateModel(ctx, svc, entry, t)
 		fleetActionsProto(entry, svc.TaskActionsForList(ctx, t))
 		fleetAnnotateSerialHold(ctx, svc.Store, entry, t)
+		fleetAnnotateDependencyWait(ctx, svc, entry, t)
 		entry.StaleDays = int32(svc.Config.staleDays(t, now))
 		entry.EndedOutside = svc.endedOutside(ctx, t)
 		out.Tasks = append(out.Tasks, entry)
@@ -512,6 +514,7 @@ func (wi *WebInterface) fleetTaskReply(ctx context.Context, svc *FleetService, t
 	fleetAnnotateModel(ctx, svc, out, task)
 	fleetActionsProto(out, svc.TaskActions(ctx, task))
 	fleetAnnotateSerialHold(ctx, svc.Store, out, task)
+	fleetAnnotateDependencyWait(ctx, svc, out, task)
 	out.StaleDays = int32(svc.Config.staleDays(task, time.Now()))
 	out.EndedOutside = svc.endedOutside(ctx, task)
 	return out
@@ -608,7 +611,7 @@ func fleetEventPage(ctx context.Context, svc *FleetService, r *http.Request, tas
 	wanted := map[string]bool{}
 	for _, t := range fleetListParam(r, "types") {
 		if t == "lifecycle" {
-			for _, lt := range fleet.LifecycleEvents {
+			for _, lt := range fleetLifecycleEvents {
 				wanted[lt] = true
 			}
 			continue
@@ -994,7 +997,9 @@ func (wi *WebInterface) fleetTaskAction(ctx context.Context, svc *FleetService, 
 		if err := readFleetBody(r, &req); err != nil {
 			return nil, err
 		}
-		task, err = cmd.Cancel(ctx, actor, id, strings.TrimSpace(req.Reason))
+		task, err = svc.Cancel(ctx, actor, id, strings.TrimSpace(req.Reason))
+	case fleetOpRecheck:
+		task, err = svc.RecheckWaiting(ctx, actor, id)
 	case "retry":
 		task, err = fleetCommanderRetry(ctx, svc, actor, id)
 	case "reply":
@@ -1056,7 +1061,7 @@ const fleetReplayLimit = 2000
 // missed, oldest first, so it can carry on from the last event ID it saw.
 func replayFleetEvents(ctx context.Context, svc *FleetService, afterID int64, send func([]byte) bool) {
 	wanted := map[string]bool{}
-	for _, t := range fleet.LifecycleEvents {
+	for _, t := range fleetLifecycleEvents {
 		wanted[t] = true
 	}
 	projectOf := map[string]string{}
@@ -1145,5 +1150,23 @@ func fleetAnnotateSerialHold(ctx context.Context, store *fleet.Store, entry *ali
 	entry.WaitingOnTask = held.ID
 	if held.Source.Kind == fleet.SourceIssue {
 		entry.WaitingOnIssue = int32(held.Source.IssueNumber)
+	}
+}
+
+// fleetAnnotateDependencyWait says what a task kept for its issue's
+// dependencies waits on. Any other queued task has no such field, which is
+// how the two are told apart.
+func fleetAnnotateDependencyWait(ctx context.Context, svc *FleetService, entry *alicev1.FleetTask, task fleet.Task) {
+	wait, ok := svc.waitOf(ctx, task)
+	if !ok {
+		return
+	}
+	entry.DependencyWait = &alicev1.FleetDependencyWait{
+		State: wait.State, Detail: wait.Detail, Since: fleetTime(wait.CreatedAt), CheckedAt: fleetTime(wait.CheckedAt),
+	}
+	for _, b := range wait.Blockers {
+		entry.DependencyWait.Blockers = append(entry.DependencyWait.Blockers, &alicev1.FleetDependencyBlocker{
+			Issue: int32(b.Issue), State: b.State, Detail: b.Detail, Url: b.URL,
+		})
 	}
 }

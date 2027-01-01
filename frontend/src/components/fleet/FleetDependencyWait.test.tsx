@@ -1,0 +1,123 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import i18n from "@/i18n";
+import en from "@/i18n/en.json";
+import zh from "@/i18n/zh-TW.json";
+import type { FleetDependencyState, FleetDependencyWait, FleetTask } from "@/types/fleet";
+
+const api = vi.hoisted(() => ({ act: vi.fn(), getTask: vi.fn(), getDigest: vi.fn() }));
+vi.mock("@/lib/fleetApi", async (original) => ({ ...(await original<typeof import("@/lib/fleetApi")>()), fleetApi: api }));
+
+import FleetTaskCard from "./FleetTaskCard";
+import { describeEvent, groupByColumn, statusLabelKey } from "@/lib/fleet";
+import { useFleetStore } from "@/stores/fleetStore";
+
+const STATES: FleetDependencyState[] = ["open", "not_completed", "cycle", "self", "not_landed", "issue_busy", "unknown"];
+
+const wait = (over: Partial<FleetDependencyWait> = {}): FleetDependencyWait => ({
+  state: "open",
+  blockers: [
+    { issue: 309, state: "open", detail: "", url: "https://github.com/acme/app/issues/309" },
+    { issue: 308, state: "not_completed", detail: "not_planned", url: "" },
+  ],
+  detail: "", since: "2026-01-01T10:00:00Z", checked_at: "2026-01-01T10:05:00Z", ...over,
+});
+
+function task(over: Partial<FleetTask> = {}): FleetTask {
+  return {
+    id: "w1", project_id: "app", project_name: "My App", shape: "ship", goal: "接上第二段", source_kind: "issue", issue_number: 310,
+    trust_mode: "local-only", model: "", priority: 0, status: "queued", status_reason: "waiting on #309: open", actions: ["recheck", "cancel"],
+    liveness: "unknown", branch: "", worktree_path: "", session_id: "", pr_url: "", pr_number: 0, input_tokens: 0, output_tokens: 0,
+    cost_usd: 0, budget_cost_usd: 0, created_at: "2026-01-01T10:00:00Z", updated_at: "2026-01-01T10:00:00Z", started_at: null,
+    finished_at: null, last_activity_at: null, dependency_wait: wait(), ...over,
+  };
+}
+
+let container: HTMLDivElement;
+let root: Root;
+
+/** Draws the card from the store, as the board does. */
+function StoreCard() {
+  const current = useFleetStore((s) => s.tasks.w1);
+  return current ? <FleetTaskCard task={current} /> : null;
+}
+
+const button = (action: string) => container.querySelector<HTMLButtonElement>(`[data-action="${action}"]`);
+
+beforeEach(async () => {
+  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  await i18n.changeLanguage("zh-TW");
+  for (const fn of Object.values(api)) fn.mockReset();
+  api.getDigest.mockResolvedValue(null);
+  useFleetStore.setState({ tasks: { w1: task() }, lastEventId: 0 });
+  container = document.body.appendChild(document.createElement("div"));
+  root = createRoot(container);
+  await act(async () => root.render(<MemoryRouter><StoreCard /></MemoryRouter>));
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+describe("a task waiting on dependencies", () => {
+  it("sits in the queued column under its own label", () => {
+    expect(groupByColumn([task()]).queued).toHaveLength(1);
+    expect(statusLabelKey(task())).toBe("fleet.wait.label");
+    expect(statusLabelKey(task({ dependency_wait: null }))).toBe("fleet.status.queued");
+    expect(container.textContent).toContain("等待相依");
+    expect(container.textContent).not.toContain("waiting on #309");
+  });
+
+  it("links each blocking issue, outside the link to the task", () => {
+    const link = container.querySelector<HTMLAnchorElement>('[data-blocker="309"] a')!;
+    expect(link.href).toBe("https://github.com/acme/app/issues/309");
+    expect(link.parentElement!.closest("a")).toBeNull();
+    expect(container.querySelector('[data-blocker="308"]')?.textContent).toContain("未完成就關單");
+    expect(container.querySelector('[data-blocker="308"] a')).toBeNull();
+  });
+
+  it("checks again and shows the answer", async () => {
+    api.act.mockResolvedValue(task({ dependency_wait: wait({ state: "unknown", detail: "HTTP 502", blockers: [{ issue: 309, state: "unknown", detail: "HTTP 502", url: "" }] }) }));
+    await act(async () => button("recheck")!.click());
+    expect(api.act).toHaveBeenCalledWith("w1", "recheck", undefined);
+    expect(container.querySelector('[data-testid="dependency-wait"]')?.getAttribute("data-state")).toBe("unknown");
+    expect(container.textContent).toContain("HTTP 502");
+  });
+
+  it("asks before it cancels", async () => {
+    await act(async () => button("cancel")!.click());
+    expect(api.act).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("取消這個任務？");
+  });
+
+  it("turns into an ordinary queued task when the release event arrives", async () => {
+    api.getTask.mockResolvedValue(task({ dependency_wait: null, status_reason: "dependencies met", actions: ["cancel"] }));
+    await act(async () => {
+      useFleetStore.getState().handleWsEvent({
+        type: "fleet.status", timestamp: "", data: { id: 5, task_id: "w1", type: "status" },
+      } as unknown as Parameters<ReturnType<typeof useFleetStore.getState>["handleWsEvent"]>[0]);
+    });
+    expect(container.querySelector('[data-testid="dependency-wait"]')).toBeNull();
+    expect(container.textContent).toContain("排隊中");
+  });
+
+  it("describes the wait in the task's history", () => {
+    const event = { id: 1, task_id: "w1", project_id: "app", type: "dependency.waiting", created_at: null,
+      payload_json: JSON.stringify({ state: "open", blockers: [{ issue: 309, state: "open" }, { issue: 308, state: "open" }] }) };
+    expect(describeEvent(event)).toBe("#309, #308 · open");
+  });
+
+  it("has words for every state in both languages", () => {
+    for (const words of [zh.fleet.wait, en.fleet.wait] as Record<string, string>[]) {
+      for (const state of STATES) {
+        expect(words[`state_${state}`]).toBeTruthy();
+        expect(words[`blocker_${state}`]).toBeTruthy();
+      }
+    }
+    expect(Object.keys(zh.fleet.wait).sort()).toEqual(Object.keys(en.fleet.wait).sort());
+  });
+});

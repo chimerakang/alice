@@ -35,7 +35,7 @@ func (f *FleetService) attachMilestones(db *sql.DB) error {
 		return err
 	}
 	batches.dispatch = func(ctx context.Context, actor fleet.Actor, req fleet.DispatchRequest) (fleet.Task, error) {
-		return fleetCommanderDispatch(ctx, f, actor, req)
+		return fleetCommanderDispatch(ctx, f, actor, req, fleetDispatchOptions{NoWait: true})
 	}
 	batches.gate = func(ctx context.Context, project fleet.Project, number int) (string, error) {
 		return fleetMilestoneGate(ctx, f.Config, project, number)

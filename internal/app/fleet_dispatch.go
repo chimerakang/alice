@@ -193,15 +193,8 @@ func (t *TelegramBot) fleetDispatchOne(ctx context.Context, key chatKey, userID 
 const fleetProjectsPath = "/fleet/projects"
 
 // fleetDispatchError words a refused dispatch. A project with no verify
-// commands gets the reason and where to set them instead of the raw error,
-// and an issue waiting on others gets which ones.
+// commands gets the reason and where to set them instead of the raw error.
 func (t *TelegramBot) fleetDispatchError(key chatKey, project fleet.Project, err error) string {
-	var dep *issueDependencyError
-	if errors.As(err, &dep) {
-		return t.fleetMsg(key.chatID, "fleet_dependency_open", map[string]string{
-			"{number}": strconv.Itoa(dep.Issue), "{waiting}": issueRefs(dep.Waiting),
-		})
-	}
 	var repeat *issueRepeatError
 	if errors.As(err, &repeat) {
 		return t.fleetMsg(key.chatID, "fleet_repeat_no_output", map[string]string{

@@ -207,6 +207,23 @@ describe("FleetDispatchForm when a ship task becomes a scout", () => {
   });
 });
 
+describe("FleetDispatchForm when the task is kept for its dependencies", () => {
+  it("says so and stays open", async () => {
+    const onClose = vi.fn();
+    api.dispatch.mockResolvedValue({
+      id: "t1", shape: "ship", issue_number: 310, status: "queued",
+      dependency_wait: { state: "open", blockers: [{ issue: 309, state: "open", detail: "", url: "" }], detail: "", since: null, checked_at: null },
+    });
+    const project = { id: "app", name: "App", github_available: false, verify_commands: ["go test ./..."] } as FleetProject;
+    await act(async () => root.render(<FleetDispatchForm projects={[project]} onClose={onClose} />));
+    await submitGoal();
+    const note = container.querySelector('[data-testid="dispatch-waiting"]');
+    expect(note?.textContent).toContain("#310");
+    expect(note?.textContent).toContain("自動開工");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
 describe("FleetDispatchForm when the issue's last task delivered nothing", () => {
   const anyway = () => container.querySelector<HTMLButtonElement>('[data-testid="dispatch-repeat-anyway"]');
 
@@ -238,13 +255,6 @@ describe("FleetDispatchForm when the issue's last task delivered nothing", () =>
 describe("dispatchRefusal", () => {
   const refuse = (message: string, code: string) =>
     new (FleetApiError as unknown as new (message: string, code: string) => Error)(message, code);
-
-  it("says which issues a refused dispatch waits on", () => {
-    const text = dispatchRefusal(refuse("#12 waits on #10, #11", "dependency_open"), i18n.t.bind(i18n));
-    expect(text).toContain("#12 waits on #10, #11");
-    expect(text).not.toBe("#12 waits on #10, #11");
-    expect(text).not.toContain("error_dependency_open");
-  });
 
   it("keeps the server's message for a refusal it has no sentence for", () => {
     expect(dispatchRefusal(refuse("issue is busy", "conflict"), i18n.t.bind(i18n))).toBe("issue is busy");

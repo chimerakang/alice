@@ -21,7 +21,7 @@ const fleetTaskListLimit = 12
 
 // fleetOverview answers /fleet: every project's counts and today's cost.
 func (t *TelegramBot) fleetOverview(ctx context.Context, key chatKey) {
-	digest, err := t.fleet.Commander.Digest(ctx)
+	digest, err := t.fleet.Digest(ctx)
 	if err != nil {
 		t.send(key, t.fleetMsg(key.chatID, "fleet_error", map[string]string{"{error}": err.Error()}))
 		return
@@ -118,7 +118,7 @@ func (t *TelegramBot) fleetOpenCard(ctx context.Context, key chatKey, taskID str
 
 // fleetStatusLine is the fleet's part of /status.
 func (t *TelegramBot) fleetStatusLine(ctx context.Context, chatID int64) string {
-	digest, err := t.fleet.Commander.Digest(ctx)
+	digest, err := t.fleet.Digest(ctx)
 	if err != nil {
 		return ""
 	}

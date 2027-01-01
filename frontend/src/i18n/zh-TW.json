@@ -882,6 +882,25 @@
       "failed": "失敗",
       "cancelled": "已取消"
     },
+    "wait": {
+      "label": "等待相依",
+      "waits_on": "等待",
+      "checked_at": "上次檢查 {{time}}",
+      "state_open": "下列 issue 完成後會自動開工。",
+      "state_not_completed": "前置 issue 未完成就關單。請完成或重開它，或移除這張 issue 的相依標記。",
+      "state_cycle": "issue 之間循環相依，誰都無法開工。請移除其中一條相依標記。",
+      "state_self": "這張 issue 把自己列為相依。請移除內文裡的那一行。",
+      "state_not_landed": "前置 issue 已完成，但成果還沒進入目標分支，進入後才開工。",
+      "state_issue_busy": "另一個任務正在處理這張 issue，等它結束後才開工。",
+      "state_unknown": "無法確認前置 issue 的狀態，先不開工，稍後自動重查。",
+      "blocker_open": "尚未完成",
+      "blocker_not_completed": "未完成就關單",
+      "blocker_cycle": "循環相依",
+      "blocker_self": "相依於自己",
+      "blocker_not_landed": "尚未進入目標分支",
+      "blocker_issue_busy": "由另一個任務處理中",
+      "blocker_unknown": "無法確認"
+    },
     "shape": {
       "ship": "交付",
       "scout": "調查"
@@ -925,6 +944,7 @@
       "show_all": "顯示全部 {{count}} 個"
     },
     "actions": {
+      "recheck": "重新檢查",
       "finish_evidence": "完成證據審查",
       "approve": "核准",
       "merge": "合併",
@@ -980,7 +1000,6 @@
       "error_too_many": "一次最多派發 {{max}} 個任務。",
       "no_verify_warning": "這個專案沒有設定驗收指令，交付任務做完後不會被自動檢查。",
       "error_no_verify_commands": "專案沒有設定驗收指令，沒有派工。請先到專案管理填入驗收指令，或改派調查任務。",
-      "error_dependency_open": "沒有派工：這張 issue 的內文標明相依的 issue 還沒關閉（{{detail}}）。等它們完成後再派，或把內文裡的相依標記拿掉；調查任務不受這個限制。",
       "error_repeat_no_output": "沒有派工：這張 issue 的上一件交付任務做完後沒有任何變更（{{detail}}）。同樣的內容再派一次，很可能又是同樣的結果；先看那件任務的紀錄，或改派調查任務。",
       "repeat_anyway": "仍要派工（{{count}}）",
       "github_section": "GitHub",
@@ -992,6 +1011,7 @@
       "github_epic_placeholder": "選擇要掛入的 epic",
       "github_issue_created": "已建立 GitHub issue #{{number}}。",
       "rerouted_scout": "{{issues}} 標示為研究類，已改派調查任務，不會產生程式變更。若其實要交付程式，請移除 issue 的 research 標籤或標題中的 [Research] 後再派一次。",
+      "kept_waiting": "{{issues}} 有未完成的前置 issue，任務已保留在「排隊」欄，前置完成後會自動開工。",
       "github_epic_warning": "警告：{{message}}",
       "github_kind_issue": "一般 issue（建立後派工）",
       "github_kind_epic": "Epic（規劃用容器，不派工）",

@@ -15,6 +15,7 @@ const tone: Record<FleetTaskAction, string> = {
   pass: "bg-warning/15 text-warning border-warning/30 hover:bg-warning/25",
   retry: "bg-primary/15 text-primary border-primary/30 hover:bg-primary/25",
   reply: "bg-primary/15 text-primary border-primary/30 hover:bg-primary/25",
+  recheck: "bg-primary/15 text-primary border-primary/30 hover:bg-primary/25",
   cancel: "bg-gray-700/40 text-gray-300 border-gray-600/40 hover:bg-gray-700/70",
   discard: "bg-error/10 text-error border-error/30 hover:bg-error/20",
 };
