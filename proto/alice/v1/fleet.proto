@@ -50,6 +50,8 @@ message FleetProject {
   // Language of the comments left on this project's GitHub issues, e.g.
   // "zh-TW" or "en". Empty means the fleet's default.
   string issue_language = 16;
+  // True when its pull requests are merged without waiting for their checks.
+  bool skip_merge_checks = 17;
 }
 
 message FleetProjectList {
@@ -251,7 +253,7 @@ message FleetDelivery {
   repeated FleetDeliveryItem completed = 19;
   repeated FleetDeliveryItem pending = 20;
   repeated FleetDeliveryItem limits = 21;
-  // approve | decide | rerun | wait | none
+  // approve | decide | decide_items | finish_evidence | merge | await_delivery | review_merge | rerun | wait | none
   string next = 22;
   string pr_url = 23;
   int32 pr_number = 24;
@@ -516,6 +518,8 @@ message FleetProjectRequest {
   // See FleetProject.issue_language. Empty returns the project to the
   // fleet's default.
   string issue_language = 10;
+  // See FleetProject.skip_merge_checks. Left out, it is false.
+  bool skip_merge_checks = 11;
 }
 
 // An open GitHub issue of a project, as offered for dispatch.
@@ -598,4 +602,20 @@ message FleetError {
   string code = 2;
   // Set when code is "action_unavailable": why the command was refused.
   FleetBlockedAction blocked = 3;
+  // Set when code is "checks_pending", "checks_failed",
+  // "checks_not_registered" or "checks_unreadable": why the pull request was
+  // not merged. The task is as it was.
+  FleetMergeHold merge_hold = 4;
+}
+
+// What keeps a pull request from being merged.
+message FleetMergeHold {
+  int32 pr_number = 1;
+  string pr_url = 2;
+  // The checks still running and the ones that failed, by name.
+  repeated string pending = 3;
+  repeated string failed = 4;
+  // With "checks_not_registered": how long until the absence of checks is
+  // taken to mean there are none.
+  int32 wait_seconds = 5;
 }

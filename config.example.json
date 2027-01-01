@@ -109,6 +109,7 @@
     "base_fetch_timeout_seconds": 120,
     "require_verify_commands": false,
     "direct_pr_done_on_merge": false,
+    "merge_checks_grace_seconds": 60,
     "auto_delivery": {
       "enabled": false,
       "interval_seconds": 120,
@@ -117,6 +118,8 @@
     "reconcile_interval_minutes": 10,
     "stale_after_days": 7,
     "issue_language": "zh-TW",
+    "local_push_recheck_minutes": 30,
+    "local_push_recheck_days": 14,
     "gh_token_refresh_minutes": 30,
     "research_labels": ["research"],
     "research_title_markers": ["[Research]"],

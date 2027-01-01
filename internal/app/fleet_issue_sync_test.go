@@ -25,10 +25,14 @@ type fakeIssueHost struct {
 	failComm  error
 	failOnce  bool
 	failClose error
+	// pushed holds "remote/branch commit" for commits the remote has.
+	pushed       map[string]bool
+	remoteChecks int
+	failRemote   error
 }
 
 func newFakeIssueHost() *fakeIssueHost {
-	return &fakeIssueHost{issues: map[int]*ghissue.IssueContext{}, comments: map[string]string{}, prs: map[int]FleetPullRequest{}}
+	return &fakeIssueHost{issues: map[int]*ghissue.IssueContext{}, comments: map[string]string{}, prs: map[int]FleetPullRequest{}, pushed: map[string]bool{}}
 }
 
 func (h *fakeIssueHost) Fetch(_ context.Context, _ string, n int) (*ghissue.IssueContext, error) {
@@ -78,8 +82,18 @@ func (h *fakeIssueHost) PullRequest(_ context.Context, _ string, n int) (FleetPu
 	return h.prs[n], nil
 }
 
-func (h *fakeIssueHost) LocalHead(context.Context, string, string) (string, string, error) {
+func (h *fakeIssueHost) LocalCommit(context.Context, string, string) (string, string, error) {
 	return "abcdef1234567890", "local change", nil
+}
+
+func (h *fakeIssueHost) RemoteContains(_ context.Context, _, remote, branch, commit string) (bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.remoteChecks++
+	if h.failRemote != nil {
+		return false, h.failRemote
+	}
+	return h.pushed[remote+"/"+branch+" "+commit], nil
 }
 
 func (h *fakeIssueHost) commentFor(taskID string) string {

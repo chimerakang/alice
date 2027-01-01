@@ -35,6 +35,7 @@ function Items({ title, items, testId }: { title: string; items: FleetDeliveryIt
 export default function FleetDeliverySummary({ delivery: d, onShowDiff }: { delivery: FleetDelivery; onShowDiff?: () => void }) {
   const { t } = useTranslation();
   const passed = d.checks.filter((c) => c.passed).length;
+  const items = d.acceptance?.structured && d.acceptance.total > 0 ? d.acceptance : null;
   return (
     <section className="rounded-md border border-gray-800 bg-gray-900/40 p-4 space-y-3" data-testid="fleet-delivery">
       <h2 className="text-sm font-semibold text-white">{t("fleet.delivery.title")}</h2>
@@ -69,6 +70,12 @@ export default function FleetDeliverySummary({ delivery: d, onShowDiff }: { deli
           </div>
         )}
       </div>
+
+      {items && (
+        <p className="text-sm text-gray-300" data-testid="fleet-delivery-items">
+          {t("fleet.delivery.items_progress", { approved: items.approved, total: items.total })}
+        </p>
+      )}
 
       {d.stop_reason && (
         <p className="text-sm text-warning break-words" data-testid="fleet-delivery-stop">
@@ -118,7 +125,7 @@ export default function FleetDeliverySummary({ delivery: d, onShowDiff }: { deli
         )}
       </div>
       <p className="text-xs text-gray-500" data-testid="fleet-delivery-next">
-        {t(`fleet.delivery.next_${d.next}`)}
+        {t(`fleet.delivery.next_${d.next}`, { open: items ? items.total - items.approved : 0 })}
       </p>
     </section>
   );

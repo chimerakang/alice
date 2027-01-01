@@ -117,6 +117,9 @@ func (wi *WebInterface) fleetHandlerWithin(isCommand bool, timeout time.Duration
 			if errors.As(err, &refused) {
 				body.Blocked = fleetBlockProto(refused.Block)
 			}
+			if hold, ok := fleetMergeHoldOf(err); ok {
+				body.MergeHold = hold.proto()
+			}
 			writeFleetJSON(w, status, body)
 			return
 		}
@@ -185,14 +188,14 @@ func (e *fleetRequestError) Is(target error) bool { return target == errFleetBad
 
 // fleetErrorStatus maps a fleet error onto an HTTP status and a stable code.
 func fleetErrorStatus(err error) (int, string) {
+	if hold, ok := fleetMergeHoldOf(err); ok {
+		return http.StatusConflict, hold.Code
+	}
 	switch {
 	case errors.Is(err, errFleetActionUnavailable):
 		return http.StatusConflict, "action_unavailable"
 	case errors.Is(err, errAcceptConflict):
 		return http.StatusConflict, "acceptance"
-	case errors.Is(err, fleet.ErrChecksPending), errors.Is(err, fleet.ErrChecksFailed):
-		// Minimal mapping so approve/merge is not a 500; wording is #305.
-		return http.StatusConflict, "checks_not_passed"
 	case errors.Is(err, errFleetToolsUnavailable):
 		return http.StatusConflict, "tools_unavailable"
 	case errors.Is(err, errAcceptInvalid), errors.Is(err, errFleetBadRequest),
@@ -313,6 +316,7 @@ func fleetProjectProto(p fleet.Project, topics []topicBinding) *alicev1.FleetPro
 		VerifyCommands:  append([]string{}, p.VerifyCommands...),
 		MaxConcurrent:   int32(p.MaxConcurrent),
 		Serial:          p.Serial,
+		SkipMergeChecks: p.SkipMergeChecks,
 		IssueLanguage:   strings.TrimSpace(p.Bindings[FleetProjectBindingIssueLanguage]),
 		BranchPrefix:    p.BranchPrefix,
 		GithubAvailable: p.Remote != "",
@@ -749,13 +753,14 @@ func (wi *WebInterface) fleetRegisterProject(ctx context.Context, svc *FleetServ
 		}
 	}
 	p := fleet.Project{
-		RepoPath:       strings.TrimSpace(req.RepoPath),
-		BranchPrefix:   strings.TrimSpace(req.BranchPrefix),
-		Name:           strings.TrimSpace(req.Name),
-		TrustMode:      mode,
-		VerifyCommands: fleetCleanCommands(req.VerifyCommands),
-		MaxConcurrent:  int(req.MaxConcurrent),
-		Serial:         req.Serial,
+		RepoPath:        strings.TrimSpace(req.RepoPath),
+		BranchPrefix:    strings.TrimSpace(req.BranchPrefix),
+		Name:            strings.TrimSpace(req.Name),
+		TrustMode:       mode,
+		VerifyCommands:  fleetCleanCommands(req.VerifyCommands),
+		MaxConcurrent:   int(req.MaxConcurrent),
+		Serial:          req.Serial,
+		SkipMergeChecks: req.SkipMergeChecks,
 	}
 	language, err := fleetIssueLanguageRequest(req.IssueLanguage)
 	if err != nil {
@@ -818,6 +823,7 @@ func (wi *WebInterface) fleetUpdateProject(ctx context.Context, svc *FleetServic
 			p.VerifyCommands = fleetCleanCommands(req.VerifyCommands)
 			p.MaxConcurrent = int(req.MaxConcurrent)
 			p.Serial = req.Serial
+			p.SkipMergeChecks = req.SkipMergeChecks
 			if language == "" {
 				delete(p.Bindings, FleetProjectBindingIssueLanguage)
 			} else {
