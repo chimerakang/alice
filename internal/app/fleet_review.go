@@ -112,7 +112,8 @@ const (
 )
 
 // fleetReviewConfig is fleet.review in config.json. It only holds the
-// reviewer's limits; whether a project is reviewed is its own binding.
+// reviewer's limits; whether a project is reviewed is its own binding, and
+// a project may override MaxRounds and BudgetUSD (see limitsFor).
 type fleetReviewConfig struct {
 	// MaxRounds caps the review rounds of one task, the first included.
 	// Zero uses defaultFleetReviewMaxRounds.
@@ -1101,6 +1102,19 @@ func (s *fleetReviewService) eligible(ctx context.Context, taskID string) (fleet
 	return task, project, fleetReviewEnabled(project), nil
 }
 
+// limits returns the limits in force now for a task's project.
+func (s *fleetReviewService) limits(ctx context.Context, taskID string) (fleetReviewLimits, error) {
+	task, err := s.fleet.Store.GetTask(ctx, taskID)
+	if err != nil {
+		return fleetReviewLimits{}, err
+	}
+	project, err := s.fleet.Store.GetProject(ctx, task.ProjectID)
+	if err != nil {
+		return fleetReviewLimits{}, err
+	}
+	return s.fleet.Config.Review.limitsFor(project), nil
+}
+
 // settle waits for the delivery that follows review_ready to commit what the
 // agent left, so the review binds the commit that is delivered. A checkout
 // still dirty when the wait ends is reviewed as it is, uncommitted changes
@@ -1134,10 +1148,12 @@ func (s *fleetReviewService) Process(ctx context.Context, taskID string) error {
 		return err
 	}
 	s.settle(ctx, task)
-	if task, _, ok, err = s.eligible(ctx, taskID); err != nil || !ok {
+	task, project, ok, err := s.eligible(ctx, taskID)
+	if err != nil || !ok {
 		return err
 	}
 	cfg := s.fleet.Config.Review
+	limits := cfg.limitsFor(project)
 	rounds, err := s.store.list(ctx, taskID)
 	if err != nil {
 		return err
@@ -1177,15 +1193,15 @@ func (s *fleetReviewService) Process(ctx context.Context, taskID string) error {
 			return nil
 		}
 	}
-	if len(rounds) >= cfg.maxRounds() {
+	if len(rounds) >= limits.MaxRounds {
 		if last != nil {
-			s.escalate(ctx, *last, "review rounds used up (%d of %d) without a pass", len(rounds), cfg.maxRounds())
+			s.escalate(ctx, *last, "review rounds used up (%d of %d) without a pass", len(rounds), limits.MaxRounds)
 		}
 		return nil
 	}
-	if spent >= cfg.budgetUSD() {
+	if spent >= limits.BudgetUSD {
 		if last != nil {
-			s.escalate(ctx, *last, "review budget used up ($%.2f of $%.2f)", spent, cfg.budgetUSD())
+			s.escalate(ctx, *last, "review budget used up ($%.2f of $%.2f)", spent, limits.BudgetUSD)
 		}
 		return nil
 	}
@@ -1205,7 +1221,7 @@ func (s *fleetReviewService) Process(ctx context.Context, taskID string) error {
 	}
 	rctx, cancel := context.WithTimeout(ctx, timeout)
 	res, rerr := s.reviewer.Review(rctx, fleetReviewRequest{
-		TaskID: task.ID, Dir: task.WorktreePath, Prompt: fleetReviewPrompt(task, snap, round.Round, cfg.maxRounds()),
+		TaskID: task.ID, Dir: task.WorktreePath, Prompt: fleetReviewPrompt(task, snap, round.Round, limits.MaxRounds),
 		Model: cfg.Model, Timeout: timeout,
 	})
 	timedOut := rctx.Err() == context.DeadlineExceeded
@@ -1303,19 +1319,24 @@ func fleetReviewBlockingCount(fs []fleetReviewFinding) int {
 }
 
 // sendBack returns a round's blocking findings to the implementer, within
-// the limits, or hands the task to the owner.
+// the limits, or hands the task to the owner. The limits are read now, not
+// when the round started, so a change made during the review counts.
 func (s *fleetReviewService) sendBack(ctx context.Context, round fleetReviewRound, earlier []fleetReviewRound) error {
-	cfg := s.fleet.Config.Review
-	if round.Round >= cfg.maxRounds() {
-		s.escalate(ctx, round, "blocking findings remain after %d of %d review rounds", round.Round, cfg.maxRounds())
+	limits, err := s.limits(ctx, round.TaskID)
+	if err != nil {
+		s.escalate(ctx, round, "cannot read the project's review limits: %v", err)
+		return nil
+	}
+	if round.Round >= limits.MaxRounds {
+		s.escalate(ctx, round, "blocking findings remain after %d of %d review rounds", round.Round, limits.MaxRounds)
 		return nil
 	}
 	spent := round.CostUSD
 	for _, r := range earlier {
 		spent += r.CostUSD
 	}
-	if spent >= cfg.budgetUSD() {
-		s.escalate(ctx, round, "review budget used up ($%.2f of $%.2f) with blocking findings open", spent, cfg.budgetUSD())
+	if spent >= limits.BudgetUSD {
+		s.escalate(ctx, round, "review budget used up ($%.2f of $%.2f) with blocking findings open", spent, limits.BudgetUSD)
 		return nil
 	}
 	if n := len(earlier); n > 0 && earlier[n-1].Status == fleetReviewChanges && fleetReviewSameBlocking(earlier[n-1].Findings, round.Findings) {
@@ -1492,8 +1513,9 @@ func (f *FleetService) ReviewView(ctx context.Context, taskID string) (fleetRevi
 	if err != nil {
 		return fleetReviewView{}, err
 	}
+	limits := f.Config.Review.limitsFor(project)
 	view := fleetReviewView{TaskID: taskID, Enabled: fleetReviewEnabled(project), Rounds: []fleetReviewRound{}, Result: "none",
-		MaxRounds: f.Config.Review.maxRounds(), BudgetUSD: f.Config.Review.budgetUSD()}
+		MaxRounds: limits.MaxRounds, BudgetUSD: limits.BudgetUSD}
 	if f.Review == nil {
 		return view, nil
 	}
@@ -1507,23 +1529,4 @@ func (f *FleetService) ReviewView(ctx context.Context, taskID string) (fleetRevi
 		view.Result, view.Outcome = view.Rounds[n-1].Status, view.Rounds[n-1].Outcome
 	}
 	return view, nil
-}
-
-// SetProjectReview turns the review on or off for a project.
-func (f *FleetService) SetProjectReview(ctx context.Context, actor fleet.Actor, projectID string, enabled bool) (fleet.Project, error) {
-	note := "AI code review turned off"
-	if enabled {
-		note = "AI code review turned on"
-	}
-	return f.Commander.UpdateProject(ctx, actor, projectID, note, func(p *fleet.Project) error {
-		if !enabled {
-			delete(p.Bindings, FleetProjectBindingAIReview)
-			return nil
-		}
-		if p.Bindings == nil {
-			p.Bindings = map[string]string{}
-		}
-		p.Bindings[FleetProjectBindingAIReview] = fleetAIReviewOn
-		return nil
-	})
 }
