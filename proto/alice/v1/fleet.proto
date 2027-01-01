@@ -251,7 +251,7 @@ message FleetDelivery {
   repeated FleetDeliveryItem completed = 19;
   repeated FleetDeliveryItem pending = 20;
   repeated FleetDeliveryItem limits = 21;
-  // approve | decide | rerun | wait | none
+  // approve | decide | decide_items | finish_evidence | merge | await_delivery | review_merge | rerun | wait | none
   string next = 22;
   string pr_url = 23;
   int32 pr_number = 24;

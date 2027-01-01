@@ -4,7 +4,7 @@ import type { FleetDelivery } from "@/types/fleet";
 import FleetDeliverySummary from "./FleetDeliverySummary";
 
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key} ${JSON.stringify(vars)}` : key) }),
 }));
 
 const base: FleetDelivery = {
@@ -43,6 +43,17 @@ describe("FleetDeliverySummary", () => {
     expect(html).toContain("go build ./...");
     expect(html).toContain("added the endpoint");
     expect(html).toContain("fleet.delivery.next_approve");
+    expect(html).not.toContain("fleet-delivery-items");
+  });
+
+  it("shows item progress and sends the reviewer to the open items", () => {
+    const html = render({
+      next: "decide_items",
+      acceptance: { structured: true, approved: 2, total: 6 } as FleetDelivery["acceptance"],
+    });
+    expect(html).toContain("fleet.delivery.items_progress {&quot;approved&quot;:2,&quot;total&quot;:6}");
+    expect(html).toContain("fleet.delivery.next_decide_items {&quot;open&quot;:4}");
+    expect(html).not.toContain("fleet.delivery.next_approve");
   });
 
   it("says when no checks are configured and when the note is missing", () => {

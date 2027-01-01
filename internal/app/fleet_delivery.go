@@ -40,6 +40,13 @@ const (
 	deliveryNextRerun       = "rerun"
 	deliveryNextWait        = "wait"
 	deliveryNextNone        = "none"
+
+	// Only for a task with acceptance items, whose landing can be held back
+	// while the task itself is ready for review.
+	deliveryNextDecideItems    = "decide_items"    // items are still open
+	deliveryNextFinishEvidence = "finish_evidence" // settled, no change to land
+	deliveryNextMerge          = "merge"           // settled, lands through its PR
+	deliveryNextAwaitDelivery  = "await_delivery"  // no pull request to land yet
 )
 
 // deliveryNoteLimit caps the agent's delivery note kept in a summary.
@@ -493,6 +500,48 @@ func deliveryNext(task fleet.Task) string {
 	return deliveryNextNone
 }
 
+// deliveryNextWithItems is the next action for a task with acceptance items.
+// It follows the rules the buttons follow, so it never names an action the
+// task refuses. A reason it has no wording for leaves next as it was.
+func deliveryNextWithItems(next string, set fleetActionSet) string {
+	if next != deliveryNextApprove && next != deliveryNextNone {
+		return next
+	}
+	switch {
+	case set.Can(fleetOpApprove):
+		return deliveryNextApprove
+	case set.Can(fleetOpMerge):
+		return deliveryNextMerge
+	case set.Can(fleetOpFinishEvidence):
+		return deliveryNextFinishEvidence
+	}
+	for _, b := range set.Blocked {
+		if b.Reason == fleetWhyItemsOpen {
+			return deliveryNextDecideItems
+		}
+	}
+	for _, b := range set.Blocked {
+		if b.Reason == fleetWhyNoPullRequest || b.Reason == fleetWhyDeliveryPending {
+			return deliveryNextAwaitDelivery
+		}
+	}
+	return next
+}
+
+// deliveryLanded reports whether the task's pull request is merged already,
+// by the owner's approval or outside the fleet.
+func deliveryLanded(task fleet.Task, events []fleet.Event) bool {
+	if observed, _ := deliveryExternalMerge(task, events); observed {
+		return true
+	}
+	for _, ev := range events {
+		if ev.Type == fleet.EventDeliveryApproved {
+			return task.Status == fleet.StatusDone
+		}
+	}
+	return false
+}
+
 func deliveryClip(s string, max int) string {
 	s = strings.TrimSpace(s)
 	if utf8.RuneCountInString(s) <= max {
@@ -550,6 +599,11 @@ func (f *FleetService) Delivery(ctx context.Context, taskID string) (fleetDelive
 	}
 	if d.Accept.Structured {
 		d.Gate, d.EvidenceOnly = closeGate(task, d.Accept, func() bool { return in.Diff != nil && diffIsEmpty(*in.Diff) })
+		set := fleetTaskActions(fleetActionInput{
+			Task: task, Accept: d.Accept, EvidenceOnly: d.EvidenceOnly, Landed: deliveryLanded(task, in.Events),
+		})
+		d.Approvable = set.Can(fleetOpApprove)
+		d.Next = deliveryNextWithItems(d.Next, set)
 	}
 	return d, nil
 }

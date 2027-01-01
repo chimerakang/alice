@@ -1504,7 +1504,7 @@ type FleetDelivery struct {
 	Completed      []*FleetDeliveryItem  `protobuf:"bytes,19,rep,name=completed,proto3" json:"completed,omitempty"`
 	Pending        []*FleetDeliveryItem  `protobuf:"bytes,20,rep,name=pending,proto3" json:"pending,omitempty"`
 	Limits         []*FleetDeliveryItem  `protobuf:"bytes,21,rep,name=limits,proto3" json:"limits,omitempty"`
-	// approve | decide | rerun | wait | none
+	// approve | decide | decide_items | finish_evidence | merge | await_delivery | review_merge | rerun | wait | none
 	Next     string `protobuf:"bytes,22,opt,name=next,proto3" json:"next,omitempty"`
 	PrUrl    string `protobuf:"bytes,23,opt,name=pr_url,json=prUrl,proto3" json:"pr_url,omitempty"`
 	PrNumber int32  `protobuf:"varint,24,opt,name=pr_number,json=prNumber,proto3" json:"pr_number,omitempty"`
