@@ -17,7 +17,7 @@ import (
 //	PUT /api/fleet/projects/{id}/review {"enabled": true|false, "max_rounds": n|null, "budget_usd": x|null, "read_paths": ["/abs/dir"]|null}
 //
 // A PUT changes only the fields it holds.
-func (wi *WebInterface) registerFleetReviewRoutes(mux *http.ServeMux) {
+func (wi *WebInterface) registerFleetReviewRoutes(mux routeMux) {
 	mux.HandleFunc("GET /api/fleet/tasks/{id}/reviews", wi.fleetHandler(false, wi.fleetTaskReviews))
 	mux.HandleFunc("GET /api/fleet/projects/{id}/review", wi.fleetHandler(false, wi.fleetGetProjectReview))
 	mux.HandleFunc("PUT /api/fleet/projects/{id}/review", wi.fleetHandler(true, wi.fleetSetProjectReview))

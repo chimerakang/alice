@@ -15,7 +15,8 @@ export default defineConfig({
     proxy: {
       '/api': {
         target: 'http://localhost:8082',
-        changeOrigin: true,
+        // Keep the Host header: Alice checks Origin against it.
+        changeOrigin: false,
       },
       '/ws': {
         target: 'ws://localhost:8082',
@@ -23,7 +24,8 @@ export default defineConfig({
       },
       '/metrics': {
         target: 'http://localhost:8082',
-        changeOrigin: true,
+        // Keep the Host header: Alice checks Origin against it.
+        changeOrigin: false,
       },
     },
   },

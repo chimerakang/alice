@@ -7,6 +7,8 @@
 #
 # Environment variables:
 #   ALICE_HOOK_URL  - Alice API endpoint (default: http://localhost:8082/api/hooks/claude-code)
+#   ALICE_API_TOKEN / ALICE_API_TOKEN_FILE - needed when the dashboard login is on
+#                    (default file: ~/.config/alice/api-token)
 #   ALICE_SKIP_HOOKS - Set to "1" to skip hook processing (used by Alice itself)
 
 set -euo pipefail
@@ -17,6 +19,22 @@ if [ "${ALICE_SKIP_HOOKS:-}" = "1" ]; then
 fi
 
 ALICE_API="${ALICE_HOOK_URL:-http://localhost:8082/api/hooks/claude-code}"
+
+# With the dashboard login on, Alice wants the API token (web_api_token). It is
+# read from ALICE_API_TOKEN, else from the file ALICE_API_TOKEN_FILE, and given
+# to curl on a descriptor so it never shows in the process list.
+alice_curl() {
+    local token="${ALICE_API_TOKEN:-}"
+    local token_file="${ALICE_API_TOKEN_FILE:-${HOME:-}/.config/alice/api-token}"
+    if [ -z "$token" ] && [ -r "$token_file" ]; then
+        token=$(tr -d '\r\n' < "$token_file")
+    fi
+    if [ -n "$token" ]; then
+        curl -K <(printf 'header = "Authorization: Bearer %s"\n' "$token") "$@"
+    else
+        curl "$@"
+    fi
+}
 
 # Read hook event from stdin
 HOOK_JSON=$(cat)
@@ -81,7 +99,7 @@ CLEAN_PROMPT=$(clean_prompt "$USER_PROMPT")
 
 # Handle UserPromptSubmit: lightweight "session active" ping
 if [ "$HOOK_EVENT" = "UserPromptSubmit" ]; then
-    curl -s -X POST "$ALICE_API" \
+    alice_curl -s -X POST "$ALICE_API" \
         -H "Content-Type: application/json" \
         -d "$(jq -n \
             --arg sid "$SESSION_ID" \
@@ -243,7 +261,7 @@ if [ -n "$TRANSCRIPT_SOURCE" ] && [ "$TRANSCRIPT_SOURCE" != "null" ]; then
 fi
 
 # Build and send the complete session payload
-curl -s -X POST "$ALICE_API" \
+alice_curl -s -X POST "$ALICE_API" \
     -H "Content-Type: application/json" \
     -d "$(echo "$SUMMARY" | jq \
         --arg sid "$SESSION_ID" \

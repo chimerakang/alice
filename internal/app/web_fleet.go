@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,9 +24,9 @@ import (
 // messages in proto/alice/v1/fleet.proto, as JSON with the proto's field
 // names.
 //
-// Queries are open like the rest of the dashboard's read endpoints.
-// Commands change things, so they pass the same Bearer token check as the
-// other control endpoints.
+// With the dashboard login on, every route needs a session or the API token
+// (see authGate). Without it, queries are open and commands, which change
+// things, pass the same Bearer token check as the other control endpoints.
 
 // fleetWebTimeout bounds one fleet request. Dispatching from an issue and
 // merging a pull request talk to GitHub, so it is well above the server's
@@ -51,7 +50,7 @@ var (
 )
 
 // registerFleetRoutes adds the /api/fleet/* routes.
-func (wi *WebInterface) registerFleetRoutes(mux *http.ServeMux) {
+func (wi *WebInterface) registerFleetRoutes(mux routeMux) {
 	query := func(pattern string, h func(context.Context, *FleetService, *http.Request) (proto.Message, error)) {
 		mux.HandleFunc("GET "+pattern, wi.fleetHandler(false, h))
 	}
@@ -95,7 +94,7 @@ func (wi *WebInterface) fleetHandler(isCommand bool, h func(context.Context, *Fl
 // requests that legitimately take longer.
 func (wi *WebInterface) fleetHandlerWithin(isCommand bool, timeout time.Duration, h func(context.Context, *FleetService, *http.Request) (proto.Message, error)) http.HandlerFunc {
 	return wi.handleWithRecovery(func(w http.ResponseWriter, r *http.Request) {
-		if isCommand && wi.apiToken != "" && r.Header.Get("Authorization") != "Bearer "+wi.apiToken {
+		if isCommand && !wi.commandAllowed(r) {
 			writeFleetError(w, http.StatusUnauthorized, "unauthorized", "a valid API token is required")
 			return
 		}
@@ -132,9 +131,9 @@ func (wi *WebInterface) fleetHandlerWithin(isCommand bool, timeout time.Duration
 // than after a command is refused. It reveals nothing a refused command
 // would not.
 func (wi *WebInterface) fleetAuthStatus(w http.ResponseWriter, r *http.Request) {
-	required := wi.apiToken != ""
-	sent := r.Header.Get("Authorization")
-	valid := !required || subtle.ConstantTimeCompare([]byte(sent), []byte("Bearer "+wi.apiToken)) == 1
+	// With the login on, the page never needs the token.
+	required := wi.apiToken != "" && wi.auth == nil
+	valid := !required || wi.bearerTokenValid(r)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(map[string]bool{"token_required": required, "token_valid": valid})

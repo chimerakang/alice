@@ -65,9 +65,10 @@ export class FleetApiError extends Error {
     this.mergeHold = mergeHold;
   }
 
-  /** The server wants an API token, or the one sent is wrong. */
+  /** The server wants an API token, or the one sent is wrong. An ended login
+   * session is not that: the app goes to the login page. */
   get unauthorized(): boolean {
-    return this.status === 401;
+    return this.status === 401 && this.code !== "login_required";
   }
 
   /** The fleet is switched off in alice's configuration. */

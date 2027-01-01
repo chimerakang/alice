@@ -87,6 +87,8 @@ echo "$UPDATED" > "$SETTINGS_FILE"
 
 echo "Done! Claude Code hooks installed."
 echo ""
+echo "If the dashboard login is on, put web_api_token in ~/.config/alice/api-token (chmod 600)."
+echo ""
 echo "Hooks configured for events:"
 echo "  - Stop          (sends complete session on task completion)"
 echo "  - SessionEnd    (sends complete session on session end)"

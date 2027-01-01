@@ -37,7 +37,7 @@ const (
 // having reached a budget.
 const fleetOverBudgetPrefix = "over the "
 
-func (wi *WebInterface) registerFleetProjectRoutes(mux *http.ServeMux) {
+func (wi *WebInterface) registerFleetProjectRoutes(mux routeMux) {
 	mux.HandleFunc("GET /api/fleet/projects/{id}/issues", wi.fleetHandler(false, wi.fleetProjectIssues))
 	mux.HandleFunc("GET /api/fleet/projects/{id}/milestones", wi.fleetHandler(false, wi.fleetProjectMilestones))
 	mux.HandleFunc("GET /api/fleet/projects/{id}/github", wi.fleetHandler(false, wi.fleetProjectGitHub))

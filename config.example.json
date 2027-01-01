@@ -21,6 +21,17 @@
   "enable_web_interface": true,
   "web_port": "8080",
   "web_static_dir": "./web",
+  "web_api_token": "",
+  "web_auth": {
+    "username": "",
+    "password_hash": "",
+    "session_idle_minutes": 720,
+    "session_max_hours": 168,
+    "max_login_failures": 5,
+    "login_lockout_minutes": 15,
+    "trusted_proxies": [],
+    "allowed_origins": []
+  },
 
   "codex_interception": {
     "enabled": false,

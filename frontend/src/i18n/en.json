@@ -1533,5 +1533,21 @@
       "instruction_files": "Changed files that instruct AI agents: {{files}}",
       "refused_reads": "Reads the reviewing AI asked for and was refused: {{files}}"
     }
+  },
+  "auth": {
+    "title": "Sign in to continue",
+    "username": "Username",
+    "password": "Password",
+    "sign_in": "Sign in",
+    "signing_in": "Signing in…",
+    "sign_out": "Sign out",
+    "sign_out_failed": "Could not sign out: you are still signed in. Please try again.",
+    "checking": "Checking sign-in…",
+    "not_enabled": "Login is not enabled: anyone who can reach this dashboard can read it. See docs/DASHBOARD_LOGIN.md to set up an account.",
+    "misconfigured": "The dashboard is disabled because its login settings are wrong. Alice's log says why.",
+    "error_credentials": "Wrong username or password.",
+    "error_locked": "Too many failed logins. Try again in about {{minutes}} min.",
+    "error_origin": "Refused as a cross-origin request. Check the proxy passes the Host header, or set allowed_origins.",
+    "error_other": "Could not sign in. Check that Alice is running."
   }
 }

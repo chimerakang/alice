@@ -58,6 +58,11 @@ type WebInterface struct {
 	apiToken  string // Bearer token for control endpoints
 	server    *http.Server
 	mu        sync.RWMutex
+
+	// Dashboard login, set by SetAuth. auth is nil when no account is
+	// configured; authErr is set when the settings are wrong.
+	auth    *webAuth
+	authErr error
 }
 
 // NewWebInterface creates a new web interface instance. An empty bindAddress
@@ -84,6 +89,26 @@ func NewWebInterface(bot *TelegramBot, bindAddress, port, staticDir, apiToken st
 // CreateRouter sets up the HTTP routes and handlers
 func (wi *WebInterface) CreateRouter() http.Handler {
 	mux := http.NewServeMux()
+	wi.registerRoutes(mux)
+
+	// The login gate sits directly on the routes, inside the other middleware.
+	handler := wi.authGate(mux)
+
+	// 應用安全中間件
+	if security.Global() != nil {
+		// 依序應用中間件 (注意順序)
+		handler = security.Global().SecurityHeadersMiddleware(handler)
+		handler = security.Global().IPFilterMiddleware(handler)
+		handler = security.Global().RateLimitMiddleware(handler)
+	}
+
+	return handler
+}
+
+// registerRoutes adds every route. Each is protected by authGate unless listed
+// in webPublicPaths.
+func (wi *WebInterface) registerRoutes(mux routeMux) {
+	wi.registerAuthRoutes(mux)
 
 	// Serve Vite-built static assets
 	mux.Handle("/assets/", http.StripPrefix("/assets/", http.FileServer(http.Dir("web/assets/"))))
@@ -181,18 +206,6 @@ func (wi *WebInterface) CreateRouter() http.Handler {
 
 	// Prometheus metrics endpoint
 	mux.HandleFunc("/metrics", wi.handlePrometheusMetrics)
-
-	// 應用安全中間件
-	var handler http.Handler = mux
-
-	if security.Global() != nil {
-		// 依序應用中間件 (注意順序)
-		handler = security.Global().SecurityHeadersMiddleware(handler)
-		handler = security.Global().IPFilterMiddleware(handler)
-		handler = security.Global().RateLimitMiddleware(handler)
-	}
-
-	return handler
 }
 
 // Start begins the HTTP server
@@ -2844,7 +2857,7 @@ func (wi *WebInterface) handleModelRoutingStatus(w http.ResponseWriter, r *http.
 func (wi *WebInterface) handleModelRoutingSet(w http.ResponseWriter, r *http.Request) {
 	wi.handleWithRecovery(func(w http.ResponseWriter, r *http.Request) {
 		// Check authentication token if configured
-		if wi.apiToken != "" && r.Header.Get("Authorization") != "Bearer "+wi.apiToken {
+		if !wi.commandAllowed(r) {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}

@@ -789,6 +789,13 @@
     "fleet_issue_pr_lookup_failed": "looking up the PR failed: {error}",
     "fleet_issue_pr_no_target": "the PR or the task has no target branch on record",
     "fleet_issue_pr_wrong_target": "the PR was merged into {merged}, but the task targets {target}",
-    "fleet_issue_pr_state_unknown": "unknown PR state: {state}"
+    "fleet_issue_pr_state_unknown": "unknown PR state: {state}",
+    "web_auth.no_arguments": "hash-password takes no arguments; type the password on the terminal",
+    "web_auth.needs_terminal": "run this directly in a terminal; the password cannot come from a pipe or a file",
+    "web_auth.prompt_password": "Dashboard password (at least 10 characters, not shown): ",
+    "web_auth.prompt_confirm": "Type it again: ",
+    "web_auth.password_too_short": "the password needs at least 10 characters",
+    "web_auth.password_too_long": "the password may not be longer than 72 bytes",
+    "web_auth.password_mismatch": "the two passwords do not match"
   }
 }

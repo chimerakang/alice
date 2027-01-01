@@ -13,7 +13,7 @@ import (
 // FleetToolReport, which holds names, paths, versions and statuses but no
 // environment values.
 
-func (wi *WebInterface) registerFleetToolRoutes(mux *http.ServeMux) {
+func (wi *WebInterface) registerFleetToolRoutes(mux routeMux) {
 	mux.HandleFunc("GET /api/fleet/projects/{id}/tools", wi.fleetToolsHandler(false, wi.fleetProjectToolReport))
 	mux.HandleFunc("POST /api/fleet/projects/{id}/tools/check", wi.fleetToolsHandler(true, wi.fleetProjectToolReport))
 	mux.HandleFunc("GET /api/fleet/tasks/{id}/tools", wi.fleetToolsHandler(false, wi.fleetTaskToolReport))
@@ -36,7 +36,7 @@ type fleetToolsTaskReply struct {
 
 func (wi *WebInterface) fleetToolsHandler(isCommand bool, h func(context.Context, *FleetService, *http.Request) (any, error)) http.HandlerFunc {
 	return wi.handleWithRecovery(func(w http.ResponseWriter, r *http.Request) {
-		if isCommand && wi.apiToken != "" && r.Header.Get("Authorization") != "Bearer "+wi.apiToken {
+		if isCommand && !wi.commandAllowed(r) {
 			writeFleetError(w, http.StatusUnauthorized, "unauthorized", "a valid API token is required")
 			return
 		}
