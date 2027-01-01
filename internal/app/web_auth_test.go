@@ -634,8 +634,11 @@ func TestHashPasswordCommand(t *testing.T) {
 	if err != nil || !bcryptHashPattern.MatchString(hash) || bcrypt.CompareHashAndPassword([]byte(hash), []byte(authTestPassword)) != nil {
 		t.Fatalf("hash %q, err %v", hash, err)
 	}
+	if _, err := run(strings.Repeat("a", 10), strings.Repeat("a", 10)); err != nil {
+		t.Errorf("ten characters refused: %v", err)
+	}
 	for name, entries := range map[string][]string{
-		"password_too_short": {"short"},
+		"password_too_short": {strings.Repeat("a", 9)},
 		"password_too_long":  {strings.Repeat("a", maxPasswordBytes+1)},
 		"password_mismatch":  {authTestPassword, authTestPassword + "x"},
 	} {

@@ -792,9 +792,9 @@
     "fleet_issue_pr_state_unknown": "unknown PR state: {state}",
     "web_auth.no_arguments": "hash-password takes no arguments; type the password on the terminal",
     "web_auth.needs_terminal": "run this directly in a terminal; the password cannot come from a pipe or a file",
-    "web_auth.prompt_password": "Dashboard password (at least 12 characters, not shown): ",
+    "web_auth.prompt_password": "Dashboard password (at least 10 characters, not shown): ",
     "web_auth.prompt_confirm": "Type it again: ",
-    "web_auth.password_too_short": "the password needs at least 12 characters",
+    "web_auth.password_too_short": "the password needs at least 10 characters",
     "web_auth.password_too_long": "the password may not be longer than 72 bytes",
     "web_auth.password_mismatch": "the two passwords do not match"
   }

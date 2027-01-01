@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	minPasswordRunes  = 12
+	minPasswordRunes  = 10
 	passwordHashCost  = 12
 	hashPasswordUsage = "hash-password"
 )
