@@ -415,3 +415,37 @@ export interface FleetErrorBody {
   error: string;
   code: string;
 }
+
+/** One task's automatic delivery (#241), as GET /api/fleet/tasks/{id}/auto-delivery returns it. */
+export interface FleetAutoDeliveryRecord {
+  task_id: string;
+  project_id: string;
+  batch_id?: string;
+  target_branch: string;
+  base_sha?: string;
+  head_sha?: string;
+  stage: string;
+  code?: string;
+  detail?: string;
+  review?: string;
+  ci?: string;
+  ci_detail?: string;
+  pr_number?: number;
+  pr_url?: string;
+  merge_sha?: string;
+  evidence_only?: boolean;
+  issue_closed?: boolean;
+  issue_kept_open?: string;
+  attempts?: number;
+  updated_at: string;
+}
+
+export interface FleetAutoDelivery {
+  enabled: boolean;
+  found: boolean;
+  record: FleetAutoDeliveryRecord;
+  /** Why it stopped, by language ("zh-TW", "en"). */
+  message?: Record<string, string>;
+  /** How a person takes over, by language. */
+  handoff?: Record<string, string>;
+}

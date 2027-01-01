@@ -1,5 +1,5 @@
 # Alice Proto-First Build System
-.PHONY: all proto proto-gen proto-lint proto-clean go-build test clean help
+.PHONY: all proto proto-gen proto-lint proto-clean go-build mcp-build mcp-smoke test clean help
 
 # Default target
 all: proto go-build
@@ -46,6 +46,14 @@ go-build:
 	@echo "🏗️  Building Go application..."
 	go build -o alice ./cmd/alice
 	@echo "✅ Go build complete"
+
+# Build the Fleet MCP server (stdio)
+mcp-build:
+	go build -o alice-mcp ./cmd/alice-mcp
+
+# Stdio smoke test of the MCP server against a fake Fleet (touches no real project)
+mcp-smoke:
+	go test -count=1 -run 'TestStdioSmoke|Test' -v ./internal/fleetmcp
 
 # Run tests
 test:
@@ -127,6 +135,8 @@ help:
 	@echo "  proto-breaking - Check for breaking changes"
 	@echo "  proto-clean   - Clean generated proto files"
 	@echo "  go-build      - Build Go application"
+	@echo "  mcp-build     - Build the Fleet MCP server (alice-mcp)"
+	@echo "  mcp-smoke     - MCP stdio smoke test against a fake Fleet"
 	@echo "  test          - Run tests"
 	@echo "  test-coverage - Run tests with coverage"
 	@echo "  setup         - Setup development environment"

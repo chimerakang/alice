@@ -149,6 +149,13 @@ type FleetConfig struct {
 	EpicTitlePattern string `json:"epic_title_pattern"`
 	// Milestone holds the rules for working through a whole milestone.
 	Milestone fleetMilestoneConfig `json:"milestone"`
+	// AutoDelivery carries verified ship tasks through pull request, CI,
+	// merge and issue write-back without the owner (#241). Off by default;
+	// each project must also opt in. See docs/FLEET_AUTO_DELIVERY.md.
+	AutoDelivery fleetAutoDeliveryConfig `json:"auto_delivery"`
+	// Review holds the limits of the independent AI code review. A project
+	// is only reviewed once its binding ai_review is "on".
+	Review fleetReviewConfig `json:"review"`
 	// EpicChildrenHeading titles the sub-issue section appended to epics the
 	// dashboard creates. Defaults to "Sub-issues" when empty.
 	EpicChildrenHeading string `json:"epic_children_heading"`
@@ -234,6 +241,11 @@ type FleetService struct {
 	Accept *acceptStore
 	// Milestones works through whole GitHub milestones.
 	Milestones *milestoneBatches
+	// AutoDelivery carries review_ready tasks the rest of the way, when
+	// turned on.
+	AutoDelivery *fleetAutoDeliverer
+	// Review runs the independent AI code review of opted-in projects.
+	Review *fleetReviewService
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -369,12 +381,24 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 	runner.QuotaUnknownResetAfter = time.Duration(cfg.ScoutQuota.WindowMinutes) * time.Minute
 	sched.PauseAutomaticResume = svc.AutoRerunPaused
 	deliverer.RequireDirectPRReview = func(ctx context.Context, taskID string) bool {
+		// A reviewed project keeps the task waiting, so the review can run.
+		if task, err := store.GetTask(ctx, taskID); err != nil {
+			return true
+		} else if project, err := store.GetProject(ctx, task.ProjectID); err != nil || fleetReviewEnabled(project) {
+			return true
+		}
 		state, err := svc.Acceptance(ctx, taskID)
 		return err != nil || state.Structured
 	}
 	deliverer.BeforeLanding = svc.checkAcceptanceBeforeLanding
 	svc.IssueSync.Acceptance = svc.Acceptance
 	if err := svc.attachMilestones(db); err != nil {
+		return nil, err
+	}
+	if err := svc.attachReview(db, defaultModel); err != nil {
+		return nil, err
+	}
+	if svc.AutoDelivery, err = newFleetAutoDeliverer(svc, db); err != nil {
 		return nil, err
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.ScoutBackend)) {
@@ -424,6 +448,12 @@ func (f *FleetService) Start(ctx context.Context) error {
 	}
 	f.run("fleet.issue_sync", func() error { return f.IssueSync.Run(ctx, f.Bus) })
 	f.run("fleet.milestones", func() error { return f.Milestones.Run(ctx, f.Bus) })
+	if f.Review != nil {
+		f.run("fleet.review", func() error { return f.Review.Run(ctx, f.Bus) })
+	}
+	if f.AutoDelivery != nil && f.Config.AutoDelivery.Enabled {
+		f.run("fleet.auto_delivery", func() error { return f.AutoDelivery.Run(ctx) })
+	}
 	return nil
 }
 

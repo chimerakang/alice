@@ -1279,6 +1279,51 @@
         "file": "File"
       }
     },
+    "auto_delivery": {
+      "title": "Automatic delivery",
+      "fleet_off": "Automatic delivery is off for the fleet (fleet.auto_delivery.enabled).",
+      "not_started": "Not started yet.",
+      "handoff": "To take over",
+      "target": "Target",
+      "version": "Version",
+      "review": "Independent review",
+      "ci": "CI",
+      "merged": "Merge commit",
+      "issue_open": "Issue kept open",
+      "run": "Check now",
+      "reset": "Try again",
+      "in_progress": "In progress; it is checked again automatically.",
+      "stage": {
+        "new": "Not started",
+        "blocked": "Stopped — needs a person",
+        "waiting": "Waiting for CI",
+        "manual": "Checks passed — manual approval",
+        "opening_pr": "Opening pull request",
+        "pr_open": "Pull request open",
+        "merging": "Merging",
+        "merged": "Merged; updating the issue",
+        "closed": "Delivered"
+      },
+      "review_state": {
+        "none": "not yet",
+        "passed": "passed",
+        "rejected": "not passed for this version",
+        "error": "error",
+        "unavailable": "not available",
+        "pending": "in progress",
+        "off": "not turned on for this project",
+        "stale": "does not cover this version",
+        "base_mismatch": "reviewed against a different base",
+        "not_applicable": "not needed (no change to land)"
+      },
+      "ci_state": {
+        "none": "not yet",
+        "passed": "passed",
+        "pending": "running",
+        "failed": "failed",
+        "unknown": "cannot be determined"
+      }
+    },
     "tools": {
       "title": "Tools",
       "recheck": "Re-check",

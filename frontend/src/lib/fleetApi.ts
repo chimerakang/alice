@@ -17,6 +17,7 @@ import type {
   FleetProjectRequest,
   FleetTask,
   FleetTaskAction,
+  FleetAutoDelivery,
   FleetDelivery,
   FleetVerification,
   FleetWorktree,
@@ -202,6 +203,10 @@ export const fleetApi = {
     ),
   getTaskDiff: (id: string) => request<FleetDiff>("GET", `/api/fleet/tasks/${enc(id)}/diff`),
   getTaskDelivery: (id: string) => request<FleetDelivery>("GET", `/api/fleet/tasks/${enc(id)}/delivery`),
+  /** Automatic delivery (#241): where the task stands and how to take over. */
+  getAutoDelivery: (id: string) => request<FleetAutoDelivery>("GET", `/api/fleet/tasks/${enc(id)}/auto-delivery`),
+  autoDeliveryOp: (id: string, op: "run" | "reset") =>
+    request<FleetAutoDelivery>("POST", `/api/fleet/tasks/${enc(id)}/auto-delivery/${op}`, {}, true),
   /** Per-item acceptance commands; each returns the refreshed delivery summary. */
   decideAcceptance: (id: string, item_id: string, decision: string, note: string) =>
     request<FleetDelivery>("POST", `/api/fleet/tasks/${enc(id)}/acceptance/decide`, { item_id, decision, note }, true),
