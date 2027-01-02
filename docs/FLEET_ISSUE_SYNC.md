@@ -35,7 +35,7 @@ PR 合併到非預設分支時，GitHub 不會依「Closes #」關閉 issue，�
 
 - **驗收項目**：不會代為核准，已有的決定全部保留。issue 同步在項目全部核准，或 issue 已由人關閉時完成任務。`reconcile.applied` 事件記錄 base、head、merge commit 與尚未核准的項目。
 - **時機**：`review_ready` 每次同步都查；`needs_decision` 約每 10 分鐘查一次。按「同步 issue」（`POST /api/fleet/tasks/{id}/sync-issue`）會立即查。
-- **Reconciler**：`reconcile_interval_minutes` 的定期對帳使用同一套 PR、分支與 head 核對，但不看驗收項目，合併核對無誤就完成任務。
+- **Reconciler**：`reconcile_interval_minutes` 的定期對帳使用同一套 PR、分支、head 與驗收項目規則：issue 仍開啟且有項目未核准，或 issue 讀不到時，不會完成任務，也不會關閉 issue。
 - 已合併的任務停在 `needs_decision` 時，不再提供「重試」與「略過自動驗證，送審」。
 - issue 是否關閉仍依上面的規則。
 

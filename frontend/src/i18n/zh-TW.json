@@ -1230,7 +1230,7 @@
       "serial_help": "開啟後，這個專案只要有交付任務在待審核或待決策，排隊中的交付任務就不會開工，核准、取消或捨棄前一件後才繼續。調查任務不受影響。擱著不處理的任務會擋住整個專案。",
       "serial_direct_pr": "注意：direct-pr 模式下 PR 一開任務就算完成，下一件會在 PR 合併前開工；要等到合併，需另外開啟 direct_pr_done_on_merge。",
       "skip_merge_checks": "不等 PR 檢查（CI）通過就允許合併",
-      "skip_merge_checks_help": "預設關閉：檢查還在跑、失敗或讀不到時，不會合併 PR。開啟後，dashboard 與 Telegram 的合併與核准都不再查看檢查，CI 失敗的變更也會直接進入目標分支。自動交付不受此設定影響。",
+      "skip_merge_checks_help": "預設關閉：檢查還在跑、失敗或讀不到時，不會合併 PR。開啟後，dashboard 與 Telegram 的合併與核准都不再查看檢查，CI 失敗的變更也會直接進入目標分支。自動交付不受此設定影響；人工放行略過 AI 審查的任務仍須通過 CI。",
       "issue_auto_close": "合併後自動關閉 issue",
       "issue_auto_close_help": "預設關閉：核准合併不等於同意關閉 issue。開啟後，任務合併、驗收通過、項目全部完成且沒有未完成的關聯任務時，會自動關閉 issue，先前合併的任務也會補關。再關掉此設定不會重開已關閉的 issue。",
       "issue_language": "Issue 留言語言",

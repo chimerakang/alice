@@ -25,8 +25,8 @@ import (
 // A waiver is not a pass: no round is changed, FleetReviewPassed stays false
 // and no acceptance item is approved. Landing a waived task additionally
 // needs its pull request to be open, to go to the task's target branch and to
-// be at the waived head; the merge is pinned to that head, and the checks are
-// required as for every other task.
+// be at the waived head; the merge is pinned to that head, and CI must
+// have passed on it even in a project that skips merge checks.
 
 // EventFleetReviewWaived is the task event of the owner's decision.
 const EventFleetReviewWaived = "review.waived"
@@ -310,10 +310,9 @@ func fleetPinnedHead(ctx context.Context) string {
 
 // pinWaivedLanding checks, for a task its owner waved through, that what is
 // about to land is what they saw, and returns a context that pins the merge
-// to it. Other tasks are left as they are. Whether the pull request's checks
-// passed is decided by the Deliverer afterwards, as for every task; only
-// the checks the project names are looked for here, since the Deliverer
-// cannot miss one that never ran.
+// to it. The pull request's checks must have passed on that very commit,
+// whatever the project's SkipMergeChecks says; see waivedChecks. Other tasks
+// are left as they are.
 func (f *FleetService) pinWaivedLanding(ctx context.Context, task fleet.Task) (context.Context, error) {
 	if f.Review == nil || task.Shape != fleet.ShapeShip || task.Status != fleet.StatusReviewReady {
 		return ctx, nil
@@ -323,7 +322,7 @@ func (f *FleetService) pinWaivedLanding(ctx context.Context, task fleet.Task) (c
 		return ctx, err
 	}
 	project, err := f.Store.GetProject(ctx, task.ProjectID)
-	if err != nil || !fleetReviewEnabled(project) {
+	if err != nil {
 		return ctx, err
 	}
 	snap, err := f.reviewSnapshot(ctx, task, 1)
@@ -332,6 +331,11 @@ func (f *FleetService) pinWaivedLanding(ctx context.Context, task fleet.Task) (c
 	}
 	if w, _, err = f.standingWaiver(ctx, task, snap); err != nil {
 		return ctx, err
+	}
+	if w == nil && !fleetReviewEnabled(project) {
+		// The review was turned off since, and the decision is void: an
+		// ordinary task. One that stands still asks for CI.
+		return ctx, nil
 	}
 	if w == nil {
 		// The next poll sends it back to review, unless the review itself
@@ -360,31 +364,85 @@ func (f *FleetService) pinWaivedLanding(ctx context.Context, task fleet.Task) (c
 	case pr.HeadSHA != w.HeadSHA:
 		return ctx, &fleetWaiverHoldError{Code: fleetHoldWaiverPRHead, Number: n, Got: shortSHA(pr.HeadSHA), Want: shortSHA(w.HeadSHA)}
 	}
-	if required := fleetCIRequirements(project, nil); len(required) > 0 && !project.SkipMergeChecks {
-		repo, err := host.Repository(ctx, dir, project.Remote)
-		if err != nil {
-			return ctx, unreadable(err)
-		}
-		runs, err := host.CheckRuns(ctx, dir, repo, w.HeadSHA)
-		if err != nil {
-			return ctx, unreadable(err)
-		}
-		held := &fleet.PullRequestChecksError{Number: n, URL: pr.URL}
-		for _, req := range required {
-			c, err := evaluateCI(ctx, host, dir, repo, w.HeadSHA, req, runs)
-			switch {
-			case err != nil:
-				return ctx, unreadable(err)
-			case c.State == fleetCICheckPassed:
-			case c.State == fleetCICheckPending, c.State == fleetCICheckMissing:
-				held.Pending = append(held.Pending, c.Name)
-			default:
-				held.Failed = append(held.Failed, c.Name)
-			}
-		}
-		if len(held.Pending)+len(held.Failed) > 0 {
-			return ctx, held
-		}
+	if err := f.waivedChecks(ctx, task, project, pr.URL, target, w.HeadSHA); err != nil {
+		return ctx, err
 	}
 	return context.WithValue(ctx, fleetMergeHeadKey{}, w.HeadSHA), nil
+}
+
+// waivedChecks returns nil only when CI passed on head, the commit that was
+// waved through. Waving a task through answers the AI review, not CI, so the
+// project's SkipMergeChecks has no say here: a check that is running, failed
+// or cannot be read holds the merge, and so does one the project names or
+// GitHub requires on the target branch that never ran.
+func (f *FleetService) waivedChecks(ctx context.Context, task fleet.Task, project fleet.Project, prURL, target, head string) error {
+	host, dir, n := f.Review.ci, task.WorktreePath, task.PRNumber
+	unreadable := func(err error) error { return &fleetChecksUnreadableError{Number: n, Err: err} }
+	repo, err := host.Repository(ctx, dir, project.Remote)
+	if err != nil {
+		return unreadable(err)
+	}
+	protected, err := host.RequiredChecks(ctx, dir, repo, target)
+	if err != nil {
+		return unreadable(err)
+	}
+	runs, err := host.CheckRuns(ctx, dir, repo, head)
+	if err != nil {
+		return unreadable(err)
+	}
+	workflows, err := host.WorkflowRuns(ctx, dir, repo, head)
+	if err != nil {
+		return unreadable(err)
+	}
+
+	named := fleetCIRequirements(project, nil)
+	var checks []fleetReviewCICheck
+	seen := map[string]bool{}
+	for _, req := range named {
+		c, err := evaluateCI(ctx, host, dir, repo, head, req, runs)
+		if err != nil {
+			return unreadable(err)
+		}
+		checks = append(checks, c)
+	}
+	others, err := evaluateOtherCI(ctx, host, dir, repo, head, named, runs, workflows)
+	if err != nil {
+		return unreadable(err)
+	}
+	checks = append(checks, others...)
+	for _, c := range checks {
+		seen[c.Name] = true
+	}
+	for _, name := range protected {
+		if !seen[name] {
+			seen[name] = true
+			checks = append(checks, fleetReviewCICheck{Name: name, State: fleetCICheckMissing})
+		}
+	}
+
+	held := &fleet.PullRequestChecksError{Number: n, URL: prURL}
+	for _, c := range checks {
+		switch c.State {
+		case fleetCICheckPassed, fleetCICheckSkipped:
+		case fleetCICheckPending, fleetCICheckMissing:
+			held.Pending = append(held.Pending, c.Name)
+		default:
+			held.Failed = append(held.Failed, c.Name)
+		}
+	}
+	if len(held.Pending)+len(held.Failed) > 0 {
+		return held
+	}
+	// Nothing is required and nothing ran: the project has no CI, unless
+	// GitHub has just not registered it yet.
+	if grace := f.Config.mergeChecksGrace(); len(checks) == 0 && grace > 0 {
+		act, err := host.Activity(ctx, dir, n)
+		if err != nil {
+			return unreadable(err)
+		}
+		if wait := min(grace-f.Review.store.now().Sub(act.UpdatedAt), grace); wait > 0 {
+			return &fleetChecksNotRegisteredError{Number: n, Wait: wait}
+		}
+	}
+	return nil
 }

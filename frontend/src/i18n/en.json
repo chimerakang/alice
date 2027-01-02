@@ -1231,7 +1231,7 @@
       "serial_help": "When on, no queued ship task of this project starts while one is in review or needs a decision; it goes on once that one is approved, cancelled or discarded. Scouts are not affected. A task left waiting holds the whole project.",
       "serial_direct_pr": "Note: in direct-pr mode a task is done once its pull request is open, so the next one starts before the merge; turn on direct_pr_done_on_merge to wait for it.",
       "skip_merge_checks": "Allow merging without waiting for pull request checks (CI)",
-      "skip_merge_checks_help": "Off by default: a pull request is not merged while its checks are running, have failed or cannot be read. When on, merging and approving from the dashboard and Telegram no longer look at the checks, so a change that fails CI goes straight into the target branch. Automatic delivery is not affected.",
+      "skip_merge_checks_help": "Off by default: a pull request is not merged while its checks are running, have failed or cannot be read. When on, merging and approving from the dashboard and Telegram no longer look at the checks, so a change that fails CI goes straight into the target branch. Automatic delivery is not affected, and a task you waved past the AI review still needs CI to pass.",
       "issue_auto_close": "Close the issue automatically after merging",
       "issue_auto_close_help": "Off by default: approving a merge does not mean agreeing to close the issue. When on, an issue is closed once its task is merged, its checks passed, every item is done and no related task is unfinished. Tasks merged earlier are covered too. Turning it off again does not reopen closed issues.",
       "issue_language": "Issue comment language",

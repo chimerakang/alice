@@ -31,6 +31,7 @@ type waiverHub struct {
 	conflict     bool
 	beforeMerge  func() // runs between the checks and the merge
 	extraCommits []string
+	readAt       []string // the commits whose checks were read
 }
 
 const waiverPRURL = "https://github.com/o/r/pull/17"
@@ -58,6 +59,26 @@ func (h *waiverHub) PullRequestChecks(context.Context, string, int) ([]fleet.Che
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.checks, nil
+}
+
+// CheckRuns shows the pull request's checks as the runs of the commit asked
+// about, besides what fakeCIHost has.
+func (h *waiverHub) CheckRuns(ctx context.Context, dir, repo, sha string) ([]fleetCIRun, error) {
+	runs, err := h.fakeCIHost.CheckRuns(ctx, dir, repo, sha)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.readAt = append(h.readAt, sha)
+	for _, c := range h.checks {
+		run := fleetCIRun{Name: c.Name, Status: "completed", Conclusion: "success", HeadSHA: sha}
+		switch c.State {
+		case fleet.CheckPending:
+			run.Status, run.Conclusion = "in_progress", ""
+		case fleet.CheckFailed:
+			run.Conclusion = "failure"
+		}
+		runs = append(runs, run)
+	}
+	return runs, err
 }
 
 func (h *waiverHub) mergeAt(_ context.Context, _ string, _ int, head string) error {
@@ -137,7 +158,7 @@ func newWaiverEnv(t *testing.T) *waiverEnv {
 	e.git(bare, "init", "-q", "--bare")
 	e.git(e.project.RepoPath, "remote", "add", "origin", bare)
 	e.git(e.project.RepoPath, "push", "-q", "origin", "main")
-	e.hub = &waiverHub{fakeCIHost: &fakeCIHost{}, remote: bare, checks: []fleet.Check{{Name: "unit", State: fleet.CheckPassed}}}
+	e.hub = &waiverHub{fakeCIHost: &fakeCIHost{conclusion: "-"}, remote: bare, checks: []fleet.Check{{Name: "unit", State: fleet.CheckPassed}}}
 	if _, err := e.svc.Commander.UpdateProject(context.Background(), fleetActor(42), e.project.ID, "test", func(p *fleet.Project) error {
 		p.Remote, p.TrustMode = "origin", fleet.TrustDirectPR
 		p.Bindings = map[string]string{FleetProjectBindingAIReview: fleetAIReviewOn, FleetProjectBindingIssueAutoClose: "true"}
@@ -466,8 +487,34 @@ func TestFleetWaiverEndsWhenTheChangeMoves(t *testing.T) {
 // owner saw, even when it lands between the checks and the merge.
 func TestFleetWaiverPinsTheMergedHead(t *testing.T) {
 	e := newWaiverEnv(t)
+	ctx := context.Background()
 	e.pass()
 	e.approveItems()
+	// Issue #5 waits for #3.
+	e.setIssue(5, "follow up")
+	e.host.issues[5].Body += "\nDepends on #3\n"
+	e.svc.Milestones.Host = &fakeMilestones{issues: map[int]milestoneIssue{
+		3: {Number: 3, Title: "Issue", State: "open", Body: e.host.issues[3].Body},
+		5: {Number: 5, Title: "Issue", State: "open", Body: e.host.issues[5].Body},
+	}}
+	dependent := e.dispatch(5)
+	unfinished := func(when string) {
+		t.Helper()
+		if _, err := e.svc.IssueSync.Sync(ctx, e.id, IssueSyncOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		e.svc.recheckAllWaiting(ctx)
+		waiting, err := e.svc.Store.GetTask(ctx, dependent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := e.now().Status; s != fleet.StatusReviewReady || len(e.hub.merges) != 0 || e.hub.state != "OPEN" ||
+			len(e.host.closed) != 0 || e.host.issues[3].State != "OPEN" || waiting.Status != fleet.StatusHeld {
+			t.Fatalf("%s: task %s, merges %v, pull request %s, closed %v, issue %s, dependent %s", when, s, e.hub.merges, e.hub.state,
+				e.host.closed, e.host.issues[3].State, waiting.Status)
+		}
+	}
+	unfinished("before the merge")
 	push := func() {
 		clone := t.TempDir()
 		e.git(clone, "clone", "-q", "-b", e.hub.branch, e.hub.remote, ".")
@@ -478,9 +525,100 @@ func TestFleetWaiverPinsTheMergedHead(t *testing.T) {
 	if code, _ := e.act("merge"); code == http.StatusOK || len(e.hub.merges) != 0 {
 		t.Fatalf("merged a head pushed during the merge: %v", e.hub.merges)
 	}
+	unfinished("pushed during the merge")
 	e.hub.set(func() { e.hub.beforeMerge = nil })
 	if code, out := e.act("merge"); code != http.StatusConflict || out["code"] != fleetHoldWaiverPRHead {
 		t.Fatalf("merge of another head: %d %v", code, out)
+	}
+	unfinished("at another head")
+}
+
+// Waving a task through is not waving CI through: a project that skips merge
+// checks still has them read at the waived head, and only green ones merge.
+func TestFleetWaiverIgnoresSkipMergeChecks(t *testing.T) {
+	e := newWaiverEnv(t)
+	ctx := context.Background()
+	if _, err := e.svc.Commander.UpdateProject(ctx, fleetActor(42), e.project.ID, "test", func(p *fleet.Project) error {
+		p.SkipMergeChecks = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	e.approveItems()
+	head := e.git(e.now().WorktreePath, "rev-parse", "HEAD")
+	named := func(names string) {
+		t.Helper()
+		if _, err := e.svc.Commander.UpdateProject(ctx, fleetActor(42), e.project.ID, "test", func(p *fleet.Project) error {
+			p.Bindings[FleetProjectBindingAutoDeliveryChecks] = names
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held := func(what, code string) {
+		t.Helper()
+		e.hub.set(func() { e.hub.readAt = nil })
+		if got, out := e.act("merge"); got != http.StatusConflict || out["code"] != code {
+			t.Fatalf("%s: %d %v", what, got, out)
+		}
+		if _, err := e.svc.IssueSync.Sync(ctx, e.id, IssueSyncOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		for _, sha := range e.hub.readAt {
+			if sha != head {
+				t.Fatalf("%s: read the checks of %s, not %s", what, sha, head)
+			}
+		}
+		if s := e.now().Status; s != fleet.StatusReviewReady || len(e.hub.merges) != 0 || len(e.host.closed) != 0 || len(e.hub.readAt) == 0 {
+			t.Fatalf("%s: task %s, merges %v, closed %v, read at %v", what, s, e.hub.merges, e.host.closed, e.hub.readAt)
+		}
+	}
+	checks := func(list ...fleet.Check) { e.hub.set(func() { e.hub.checks = list }) }
+	ci := e.hub.fakeCIHost
+
+	checks(fleet.Check{Name: "unit", State: fleet.CheckPending})
+	held("pending", "checks_pending")
+	checks(fleet.Check{Name: "unit", State: fleet.CheckFailed})
+	held("failed", "checks_failed")
+	checks(fleet.Check{Name: "unit", State: fleet.CheckPassed})
+	named("ubuntu")
+	held("a named check is missing", "checks_pending")
+	named("")
+	ci.set(func() { ci.required = []string{"Godot tests"} })
+	held("a check GitHub requires is missing", "checks_pending")
+	// Green on another commit says nothing about this one.
+	ci.set(func() {
+		ci.conclusion, ci.runs, ci.runSHA = "", []fleetCIRun{{Name: "Godot tests", Status: "completed", Conclusion: "success"}}, strings.Repeat("a", 40)
+	})
+	held("passed on another commit only", "checks_pending")
+	ci.set(func() { ci.conclusion, ci.runs, ci.runSHA, ci.required = "-", nil, "", nil })
+	ci.set(func() { ci.workflows = []fleetCIRun{{Name: "CI", Status: "completed", Conclusion: "action_required"}} })
+	held("a workflow waits for approval", "checks_failed")
+	ci.set(func() { ci.workflows = nil })
+	checks()
+	ci.set(func() { ci.updated = time.Now() })
+	held("not registered yet", "checks_not_registered")
+	checks(fleet.Check{Name: "unit", State: fleet.CheckPassed})
+	ci.set(func() { ci.err = errors.New("HTTP 502") })
+	held("unreadable", "checks_unreadable")
+	// Turning the review off does not turn the decision into a free pass.
+	ci.set(func() { ci.err = nil })
+	if _, err := e.svc.SetProjectReview(ctx, fleetActor(42), e.project.ID, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	checks(fleet.Check{Name: "unit", State: fleet.CheckFailed})
+	held("failed with the review off", "checks_failed")
+
+	checks(fleet.Check{Name: "unit", State: fleet.CheckPassed})
+	if code, out := e.act("merge"); code != http.StatusOK || out["status"] != string(fleet.StatusDone) {
+		t.Fatalf("merge with green CI: %d %v", code, out)
+	}
+	if len(e.hub.merges) != 1 || e.hub.merges[0] != head {
+		t.Fatalf("merges %v, head %s", e.hub.merges, head)
+	}
+	if p := mustProject(t, e.svc, e.project.ID); !p.SkipMergeChecks {
+		t.Fatal("the project's own setting was changed")
 	}
 }
 
@@ -619,11 +757,18 @@ func TestFleetMergedOutsideFinishesNeedsDecision(t *testing.T) {
 	if task := sync(); task.Status != fleet.StatusNeedsDecision {
 		t.Fatalf("finished with open items: %s", task.Status)
 	}
+	rec := &fleet.Reconciler{Store: e.svc.Store, PullRequests: reader, Issues: shipAcceptanceIssueHost{e.host}}
+	if moved, err := rec.Scan(ctx); err != nil || len(moved) != 0 || e.now().Status != fleet.StatusNeedsDecision || len(e.host.closed) != 0 {
+		t.Fatalf("the reconciler finished it with open items: %v, %v, closed %v", moved, err, e.host.closed)
+	}
 	if set := e.svc.TaskActions(ctx, e.now()); set.Can(fleetOpRetry) || set.Can(fleetOpPass) || !set.Can(fleetOpReply) {
 		t.Fatalf("a merged task may be run or delivered again: %+v", set)
 	}
 
 	e.host.issues[3].State = "CLOSED"
+	if st, err := reader.PullRequestState(ctx, e.project.RepoPath, 17); err != nil || st != fleet.PullRequestMerged {
+		t.Fatalf("merged and closed, but the reconciler was told %q, %v", st, err)
+	}
 	if !e.svc.IssueSync.needsRecheck(ctx, e.now()) {
 		t.Fatal("the timer would not look again")
 	}

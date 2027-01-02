@@ -238,8 +238,13 @@ go test ./internal/app -run TestFleetReviewScopeWithRealCLI -v
   若交付步驟依 `deliver_exclude` 還原了放行時的未提交檔案，tree 也會改變，需再放行一次。
 - **合併前核對**：已放行的任務核准或合併時，PR 必須是開啟中、目標分支等於任務的目標分支，且 head 等於放行的 head。合併指令以 `--match-head-commit` 固定該 head，不使用 admin 或 auto。
   不符時回 409，任務不變：`waiver_stale`、`waiver_pr_state`、`waiver_pr_target`、`waiver_pr_head`。
-- **CI**：照[合併前的 PR 檢查](FLEET_MERGE_CHECKS.md)處理。`auto_delivery_required_checks` 列出的檢查另外必須在放行的 head 上真的通過，沒有出現也會擋下。
-  專案若已開啟 `skip_merge_checks`，仍依該設定不看檢查。
+- **CI**：放行只回答 AI 審查，不等於 CI 放行。合併前一律讀取放行的那個 head 的檢查，**專案開啟 `skip_merge_checks` 也一樣**；該設定本身不會被更改，其他任務照舊。
+  - 該 head 上出現的檢查都要通過；skipped、neutral 視同通過，與 GitHub 相同。
+  - `auto_delivery_required_checks` 列出的檢查必須真的成功，skipped 不算。
+  - 目標分支在 GitHub 上的必要檢查（分支保護與 ruleset）必須出現。
+  - 執行中或缺少必要檢查回 `checks_pending`，失敗或等待人工處理回 `checks_failed`，任何一項讀不到回 `checks_unreadable`。
+  - 該 head 完全沒有檢查、也沒有任何必要檢查時，先等緩衝時間（`checks_not_registered`），之後視為專案沒有 CI，可以合併。
+  - 放行後才關閉專案的 AI 審查，只要放行仍有效，以上照樣適用。
 - **等待 CI 的輪次**：額度還沒用完時，`pass` 維持原本的意思，重新查詢 CI，逾時或失敗仍會轉交或退修。額度已用完時不再等待證據，由合併前檢查把關。
 
 `GET /api/fleet/tasks/{id}/reviews` 的 `waiver` 是目前的放行紀錄，dashboard 的審查區會顯示；時間軸有 `review.waived` 事件。

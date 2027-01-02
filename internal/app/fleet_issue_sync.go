@@ -917,18 +917,7 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 	}
 	if in.Stage == issueStageMerged || in.Stage == issueStagePushed || in.Stage == issueStageEvidenceComplete {
 		in.Siblings = s.siblings(ctx, task)
-		if s.Acceptance != nil {
-			state, err := s.Acceptance(ctx, task.ID)
-			if err != nil {
-				in.Acceptance = &acceptGate{Code: "unreadable", Message: in.t("fleet_issue_gate_unreadable")}
-			} else if state.Structured {
-				gate := evaluateAcceptGate(state, true)
-				if gate.OK && in.Issue != nil && !issueCriteriaCovered(state, in.Issue) {
-					gate = acceptGate{Code: "criteria_changed", Message: in.t("fleet_issue_gate_criteria_changed")}
-				}
-				in.Acceptance = &gate
-			}
-		}
+		in.Acceptance = s.landedGate(ctx, in)
 	}
 
 	if in.Stage == issueStageReport && s.Acceptance != nil {
@@ -948,8 +937,7 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 				return nil, err
 			}
 		}
-		if in.Stage == issueStageMerged && waitingOnOwner(task) &&
-			(in.Acceptance == nil || in.Acceptance.OK || issueClosed(in.Issue)) {
+		if in.Stage == issueStageMerged && waitingOnOwner(task) && in.mayFinishMerged() {
 			updated, err := s.finishMergedOutside(ctx, in)
 			if err != nil {
 				return nil, err

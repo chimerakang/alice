@@ -56,6 +56,32 @@ func (s *FleetIssueSync) checkMergedHead(ctx context.Context, task fleet.Task, p
 	return fmt.Errorf("it merged %s, which does not hold the task's head %s", shortSHA(pr.HeadSHA), shortSHA(head))
 }
 
+// landedGate is how the acceptance items of a landed task stand, or nil when
+// it has none to decide.
+func (s *FleetIssueSync) landedGate(ctx context.Context, in issueSyncInput) *acceptGate {
+	if s.Acceptance == nil {
+		return nil
+	}
+	state, err := s.Acceptance(ctx, in.Task.ID)
+	if err != nil {
+		return &acceptGate{Code: "unreadable", Message: in.t("fleet_issue_gate_unreadable")}
+	}
+	if !state.Structured {
+		return nil
+	}
+	gate := evaluateAcceptGate(state, true)
+	if gate.OK && in.Issue != nil && !issueCriteriaCovered(state, in.Issue) {
+		gate = acceptGate{Code: "criteria_changed", Message: in.t("fleet_issue_gate_criteria_changed")}
+	}
+	return &gate
+}
+
+// mayFinishMerged reports whether a verified merge finishes a waiting task:
+// its items are all approved, or someone has closed the issue.
+func (in issueSyncInput) mayFinishMerged() bool {
+	return in.Acceptance == nil || in.Acceptance.OK || issueClosed(in.Issue)
+}
+
 // resolveMergedOutside sets the stage of a needs_decision task whose pull
 // request was merged meanwhile. Anything else leaves it a problem to decide.
 func (s *FleetIssueSync) resolveMergedOutside(ctx context.Context, in *issueSyncInput) {
@@ -103,8 +129,9 @@ func (s *FleetIssueSync) mergedOutsideDue(task fleet.Task) bool {
 // fleetVerifiedPullRequests is what alice-core's Reconciler reads pull
 // requests with. The Reconciler finishes any waiting task whose pull request
 // was merged; this keeps it from doing so for a merge that is not the task's
-// work or went to another branch, by answering that with an error, which
-// leaves the task alone.
+// work or went to another branch, and while the issue is open with items
+// nobody approved, by answering that with an error, which leaves the task
+// alone.
 type fleetVerifiedPullRequests struct{ sync *FleetIssueSync }
 
 func (r fleetVerifiedPullRequests) PullRequestState(ctx context.Context, dir string, number int) (fleet.PullRequestState, error) {
@@ -141,6 +168,17 @@ func (r fleetVerifiedPullRequests) PullRequestState(ctx context.Context, dir str
 		}
 		if err := r.sync.checkMergedHead(ctx, task, project, pr); err != nil {
 			return "", fmt.Errorf("pull request #%d of task %s: %w", number, task.ID, err)
+		}
+		if !isIssueTask(task) {
+			continue
+		}
+		in := issueSyncInput{Task: task, Project: project}
+		if in.Issue, err = r.sync.Host.Fetch(ctx, project.RepoPath, task.Source.IssueNumber); err != nil {
+			return "", fmt.Errorf("read issue #%d of task %s: %w", task.Source.IssueNumber, task.ID, err)
+		}
+		if in.Acceptance = r.sync.landedGate(ctx, in); !in.mayFinishMerged() {
+			return "", fmt.Errorf("pull request #%d was merged, but issue #%d is open and the acceptance of task %s is not complete: %s",
+				number, task.Source.IssueNumber, task.ID, in.Acceptance.Message)
 		}
 	}
 	return fleet.PullRequestMerged, nil
