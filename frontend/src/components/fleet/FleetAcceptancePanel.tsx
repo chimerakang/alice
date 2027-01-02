@@ -29,6 +29,7 @@ function Item({ item, taskId, canReview, run }: { item: FleetAcceptanceItem; tas
       <div className="flex flex-wrap items-baseline gap-2">
         <code className="text-xs text-gray-500">{item.id}</code>
         <span className="text-sm text-gray-200 break-words">{item.text}</span>
+        {item.external && <span className="text-xs text-warning">{t("fleet.containment.after_approval")}</span>}
       </div>
       <p className="text-xs">
         <span className="text-gray-400">{t(`fleet.acceptance.report.${item.report}`)}</span>

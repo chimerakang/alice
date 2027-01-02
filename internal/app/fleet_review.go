@@ -706,7 +706,11 @@ func (s fleetReviewSnapshot) criteriaIDs() []string {
 
 // fleetReviewGit runs git in dir with extra environment.
 func fleetReviewGit(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	pin, err := fleetCheckoutGitArgs(dir)
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.CommandContext(ctx, "git", append(pin, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_OPTIONAL_LOCKS=0"), env...)
 	out, err := cmd.Output()
@@ -861,7 +865,8 @@ func (f *FleetService) reviewSnapshot(ctx context.Context, task fleet.Task, maxD
 		return snap, err
 	}
 	if st.Structured {
-		for _, it := range st.active() {
+		// External items are done only after approval: no change meets them.
+		for _, it := range st.required() {
 			snap.Criteria = append(snap.Criteria, acceptCriterion{ID: it.ID, Text: it.Text})
 			snap.Reports = append(snap.Reports, acceptReportItem{ID: it.ID, Status: it.Report, Evidence: it.Evidence, Blocker: it.Blocker})
 		}

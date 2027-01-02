@@ -898,6 +898,7 @@
       "reason_acceptance_items_not_approved": "acceptance items not approved yet ({{detail}})",
       "reason_acceptance_unreadable": "the per-item acceptance record could not be read",
       "reason_acceptance_criteria_changed": "the acceptance criteria on the GitHub issue changed; please confirm them again",
+      "reason_acceptance_external_pending": "external items to run after approval are not ticked on the issue yet",
       "reason_issue_unreadable": "the issue could not be read",
       "reason_sibling": "related task {{detail}} is not finished"
     },
@@ -1246,7 +1247,9 @@
       "orphan": "orphan",
       "missing": "directory missing",
       "error_concurrent": "Max concurrent must be a whole number of at least 1.",
-      "error_budget": "A budget must be 0 or more; leave it empty to use the default."
+      "error_budget": "A budget must be 0 or more; leave it empty to use the default.",
+      "task_env": "Environment variables given to tasks (one per line)",
+      "task_env_help": "Names only; values come from Alice's environment. NAME=HOST_NAME renames. Unlisted variables are not given to tasks."
     },
     "costs": {
       "quota_blocked": "Provider quota exhausted",
@@ -1558,6 +1561,36 @@
       },
       "instruction_files": "Changed files that instruct AI agents: {{files}}",
       "refused_reads": "Reads the reviewing AI asked for and was refused: {{files}}"
+    },
+    "containment": {
+      "warnings": "{{count}} suspicious operation(s) in this task",
+      "warnings_help": "A warning, not proof that anything succeeded: the task sandbox blocks external writes and secret reads.",
+      "rule": {
+        "credential_access": "Credential or config file access",
+        "system_install": "Package install or host change",
+        "external_write": "External write command"
+      },
+      "actions_title": "Pending external actions",
+      "help_pending": "Nothing is selected by default. The fleet runs the ticked actions after you approve the task.",
+      "help_done": "The task is approved. Tick actions not yet run, or failed, to run them.",
+      "help_cancelled": "The task was cancelled; these actions will not run.",
+      "action": {
+        "issue_comment": "Comment on issue",
+        "issue_close": "Close issue",
+        "issue_reopen": "Reopen issue",
+        "pr_comment": "Comment on PR",
+        "pr_close": "Close PR",
+        "manual": "Manual step"
+      },
+      "manual": "The fleet will not run this",
+      "ran": "Done",
+      "failed": "Failed",
+      "reason": "Why: {{reason}}",
+      "run": "Run {{count}} selected",
+      "selected": "Approving also runs {{count}} external action(s)",
+      "card_warnings": "🚨 {{count}} suspicious operation(s)",
+      "card_pending": "📮 {{count}} external action(s) pending",
+      "after_approval": "After approval"
     }
   },
   "auth": {

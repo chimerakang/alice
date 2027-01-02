@@ -761,7 +761,8 @@ func TestAutoDeliverySweep(t *testing.T) {
 // ── the real review gate (#304) ─────────────────────────────────────────────
 
 // realReviewGates is the fleet itself, so FleetReviewPassed is #304's own,
-// with only the containment answer (#208, not built yet) stood in.
+// with only the containment answer stood in: these agents are not sandboxed.
+// TestAutoDeliveryRealContainmentGate uses the real one.
 type realReviewGates struct{ *FleetService }
 
 func (realReviewGates) FleetContainmentPassed(context.Context, string, string) (bool, error) {
@@ -1001,5 +1002,47 @@ func TestAutoDeliveryRealReviewBaseMismatchIsExplained(t *testing.T) {
 	gitOut(t, repo, "push", "-q", "origin", "develop")
 	if rec := e.step(id); rec.Stage != autoStageClosed {
 		t.Fatalf("after push: %+v", rec)
+	}
+}
+
+// With nothing stood in for #208, a task that ran outside the sandbox is not
+// delivered, and one that ran in it is, with no other setting changed.
+func TestAutoDeliveryRealContainmentGate(t *testing.T) {
+	e := newAutoEnv(t, `"test -f out.txt"`)
+	outside := e.shipTask(600)
+	e.useRealReview(600, fleetVerdictPass)
+	e.ad.Gates = nil // the fleet itself
+	rec := e.step(outside)
+	wantStop(t, rec, autoStageBlocked, autoBlockContainment)
+	if !strings.Contains(rec.Detail, "outside the sandbox") || e.forge.merges != 0 {
+		t.Fatalf("record = %+v", rec)
+	}
+
+	useContainment(t, e.svc, FleetContainmentConfig{}, true)
+	inside := e.shipTask(601)
+	e.useRealReview(601, fleetVerdictPass)
+	e.ad.Gates = nil
+	wantStop(t, e.step(inside), autoStageWaiting, autoWaitReview)
+	e.reviewOnce(inside)
+	if rec := e.step(inside); rec.Stage != autoStageClosed || e.forge.merges != 1 || !e.remoteDevelopHas(rec.HeadSHA) {
+		t.Fatalf("record = %+v", rec)
+	}
+}
+
+// What to do outside the repository is the owner's choice, so a task with an
+// external item or a declared action is left to them.
+func TestAutoDeliveryLeavesExternalActionsToTheOwner(t *testing.T) {
+	e := newAutoEnv(t, `"test -f out.txt"`)
+	id := e.shipTask(610, autoItem)
+	if _, err := e.svc.Store.AppendEvent(context.Background(), id, fleet.EventExternalDeclared, map[string]any{
+		"actions": []fleet.ExternalAction{{ID: "ext-1", Action: fleet.ActionIssueClose, Target: "#5"}}}); err != nil {
+		t.Fatal(err)
+	}
+	wantStop(t, e.step(id), autoStageBlocked, autoBlockItemManual)
+
+	withItem := e.shipTask(611, autoItem, "關閉 issue #5")
+	wantStop(t, e.step(withItem), autoStageBlocked, autoBlockItemManual)
+	if e.forge.merges != 0 {
+		t.Fatal("merged")
 	}
 }

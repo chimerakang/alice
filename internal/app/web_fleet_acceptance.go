@@ -53,7 +53,7 @@ func fleetAcceptanceProto(out *alicev1.FleetDelivery, d fleetDelivery) {
 	for _, it := range st.active() {
 		pi := &alicev1.FleetAcceptanceItem{
 			Id: it.ID, Text: it.Text, Version: int32(it.Version), Report: it.Report, Evidence: evidenceProto(it.Evidence),
-			Round: int32(it.Round), Decision: it.Decision, Note: it.Note, DecidedBy: it.DecidedBy, Reopened: it.Reopened,
+			External: it.External, Round: int32(it.Round), Decision: it.Decision, Note: it.Note, DecidedBy: it.DecidedBy, Reopened: it.Reopened,
 			History: []*alicev1.FleetAcceptanceHistory{},
 		}
 		if it.Blocker != nil {

@@ -17,6 +17,8 @@ import FleetAutoDeliveryPanel from "@/components/fleet/FleetAutoDeliveryPanel";
 import FleetAcceptancePanel from "@/components/fleet/FleetAcceptancePanel";
 import FleetReviewPanel from "@/components/fleet/FleetReviewPanel";
 import FleetActions from "@/components/fleet/FleetActions";
+import FleetContainmentPanel from "@/components/fleet/FleetContainmentPanel";
+import { runnableSelection } from "@/lib/fleetContainment";
 import FleetUnavailable from "@/components/fleet/FleetUnavailable";
 import LivenessDot from "@/components/fleet/LivenessDot";
 import { fleetApi } from "@/lib/fleetApi";
@@ -38,7 +40,7 @@ import {
 } from "@/lib/fleet";
 import { useFleet } from "@/hooks/useFleet";
 import { useNow } from "@/hooks/useNow";
-import type { FleetDelivery, FleetDiff, FleetEvent, FleetVerification } from "@/types/fleet";
+import type { FleetDelivery, FleetDiff, FleetEvent, FleetTask, FleetVerification } from "@/types/fleet";
 
 /** How often a live task's events are polled, beneath the WebSocket. */
 const POLL_MS = 4000;
@@ -88,6 +90,9 @@ export default function FleetTaskPage() {
   // Whether the task's events have been read at all. Until they have, an
   // empty timeline means "not known yet", not "the agent never ran".
   const [eventsRead, setEventsRead] = useState<EventsRead>({ phase: "loading" });
+  // Declared actions and warnings come only with the task's own read.
+  const [detail, setDetail] = useState<FleetTask | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const cursor = useRef(0);
   const loading = useRef(false);
 
@@ -134,6 +139,8 @@ export default function FleetTaskPage() {
     setChecks([]);
     setDeliveryRead(null);
     setMissing(false);
+    setDetail(null);
+    setSelected(new Set());
   }, [id]);
 
   // The store refreshes the task on every fleet event about it, so a change
@@ -166,6 +173,16 @@ export default function FleetTaskPage() {
     }
     return () => { active = false; };
   }, [id, shape, stamp, deliveryKey]);
+
+  const flagged = task ? `${task.suspicious_count ?? 0}|${task.pending_external_actions ?? 0}` : "";
+  useEffect(() => {
+    if (!id || !shape) return;
+    let active = true;
+    void fleetApi.getTask(id).then((result) => {
+      if (active) setDetail(result);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [id, shape, stamp, flagged]);
 
   const live = task ? isActive(task.status) : false;
   useEffect(() => {
@@ -207,6 +224,9 @@ export default function FleetTaskPage() {
   const delivery = deliveryRead?.key === deliveryKey ? deliveryRead.result : null;
   const deliveryLoading = shape === "ship" && deliveryRead?.key !== deliveryKey;
   const currentDelivery = delivery?.task_id === id && delivery.status === task.status ? delivery : null;
+
+  const contained = detail?.id === task.id ? { ...task, external_actions: detail.external_actions, suspicions: detail.suspicions } : task;
+  const externalActionIds = runnableSelection(contained.external_actions ?? [], selected);
 
   return (
     <div className="space-y-5" data-testid="fleet-task">
@@ -308,7 +328,13 @@ export default function FleetTaskPage() {
         {task.shape === "ship" && <FleetReviewPanel key={id} task={task} delivery={currentDelivery} latestAttempt={latestAttempt} />}
         {currentDelivery && <FleetAcceptancePanel delivery={currentDelivery} onChange={(result) => { setDeliveryRead({ key: deliveryKey, result }); void refreshTask(id); }} />}
         <FleetToolsPanel load={loadTools} showSource />
-        <FleetActions task={task} />
+        <FleetContainmentPanel
+          task={contained}
+          selected={selected}
+          onSelect={setSelected}
+          onDone={(updated) => { setDetail(updated); void refreshTask(id); }}
+        />
+        <FleetActions task={task} externalActionIds={externalActionIds} onDone={setDetail} />
         {task.goal.trim() !== goalTitle && (
           <CollapsiblePanel title={t("fleet.task.original_brief")}>
             <p className="whitespace-pre-wrap break-words p-4 text-sm text-gray-300">{task.goal}</p>

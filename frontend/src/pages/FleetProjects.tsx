@@ -207,6 +207,12 @@ function ProjectPanel({ project }: { project: FleetProject }) {
         <textarea value={draft.verify} onChange={(e) => set("verify", e.target.value)} rows={3} placeholder={"go build ./...\ngo test ./..."} className={clsx(input, "font-mono")} />
       </label>
 
+      <label className="block space-y-1 text-xs text-gray-400">
+        {t("fleet.projects.task_env")}
+        <textarea value={draft.task_env} onChange={(e) => set("task_env", e.target.value)} rows={2} placeholder={"STRIPE_TEST_KEY\nAPI_KEY=APP_TEST_API_KEY"} className={clsx(input, "font-mono")} />
+        <span className="block text-gray-500">{t("fleet.projects.task_env_help")}</span>
+      </label>
+
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={() => void save()} disabled={saving || !dirty} className={button}>
           {saving ? t("fleet.actions.working") : t("common.save")}

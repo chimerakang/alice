@@ -460,6 +460,7 @@ func (m *fleetCardManager) render(ctx context.Context, chatID int64, task fleet.
 			b.WriteString("\n" + loc("fleet_card_quota_transfer", map[string]string{"{from}": transfer.From, "{to}": transfer.To}))
 		}
 	}
+	b.WriteString(m.containmentLines(ctx, loc, task))
 	if task.Status == fleet.StatusNeedsDecision && task.SessionID != "" {
 		b.WriteString("\n\n")
 		b.WriteString(loc("fleet_card_retry_vs_reply", nil))
@@ -476,6 +477,26 @@ func fleetWaitLine(loc func(string, map[string]string) string, wait dependencyWa
 	return loc("fleet_card_wait_"+wait.State, map[string]string{
 		"{issues}": issueRefs(dependencyIssues(wait.Blockers)), "{detail}": wait.Detail,
 	})
+}
+
+// containmentLines warns of flagged tool calls and says how many external
+// actions wait for the owner, who picks them on the dashboard.
+func (m *fleetCardManager) containmentLines(ctx context.Context, loc func(string, map[string]string) string, task fleet.Task) string {
+	if task.Shape != fleet.ShapeShip {
+		return ""
+	}
+	var b strings.Builder
+	if _, found, err := m.Fleet.Store.LastEvent(ctx, task.ID, fleet.EventSuspicious); err == nil && found {
+		if flags, err := m.Fleet.Suspicions(ctx, task.ID); err == nil && len(flags) > 0 {
+			b.WriteString("\n🚨 " + loc("fleet_card_suspicious", map[string]string{"{count}": strconv.Itoa(len(flags))}))
+		}
+	}
+	if states, err := m.Fleet.Store.ExternalActions(ctx, task.ID); err == nil {
+		if n := pendingExternal(states); n > 0 {
+			b.WriteString("\n📮 " + loc("fleet_card_external_pending", map[string]string{"{count}": strconv.Itoa(n)}))
+		}
+	}
+	return b.String()
 }
 
 // actionLine is the card's one-line account of what is happening.

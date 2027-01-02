@@ -59,6 +59,16 @@ export default function FleetTaskCard({ task, showProject = true }: { task: Flee
           {t("fleet.task.serial_wait", { task: waitingOnLabel(task) })}
         </p>
       )}
+      {(task.suspicious_count ?? 0) > 0 && (
+        <p className="mt-1 text-xs text-error" data-testid="fleet-card-suspicious">
+          {t("fleet.containment.card_warnings", { count: task.suspicious_count })}
+        </p>
+      )}
+      {(task.pending_external_actions ?? 0) > 0 && (
+        <p className="mt-1 text-xs text-warning" data-testid="fleet-card-external">
+          {t("fleet.containment.card_pending", { count: task.pending_external_actions })}
+        </p>
+      )}
       {task.model && task.model_source && (
         <p className="mt-1 text-[11px] text-gray-500 line-clamp-1 break-words" data-testid="model-choice">
           {task.model} · <ModelChoice task={task} />

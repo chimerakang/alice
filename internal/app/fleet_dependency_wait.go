@@ -109,10 +109,10 @@ func waitOf(task fleet.Task) (w dependencyWait, ok bool) {
 	return w, true
 }
 
-func issueLinkPayload(number int, issue *ghissue.IssueContext, criteria []acceptCriterion) map[string]any {
-	items := make([]map[string]string, 0, len(criteria))
+func issueLinkPayload(number int, issue *ghissue.IssueContext, criteria []acceptCriterion, isExternal func(string) bool) map[string]any {
+	items := make([]fleet.IssueItem, 0, len(criteria))
 	for _, c := range criteria {
-		items = append(items, map[string]string{"id": c.ID, "text": c.Text})
+		items = append(items, fleet.IssueItem{ID: c.ID, Text: c.Text, External: isExternal != nil && isExternal(c.Text)})
 	}
 	return map[string]any{"number": number, "title": issue.Title, "items": items}
 }
@@ -270,9 +270,9 @@ func (f *FleetService) recheckWaiting(ctx context.Context, taskID string, pass *
 		return task, err
 	}
 	criteria := openCriteria(issue)
-	goal := f.Config.Questions.shipGoal(fleet.ShapeShip, fleetDispatchGoal(fleet.ShapeShip, acceptanceGoal(number, issue, criteria)))
+	goal := f.Config.Questions.shipGoal(fleet.ShapeShip, fleetDispatchGoal(fleet.ShapeShip, acceptanceGoal(number, issue, criteria, f.externalMatcher(fleet.ShapeShip))))
 	release := fleet.Release{Reason: "dependencies met", Goal: &goal, Events: []fleet.NewEvent{
-		{Type: fleet.EventIssueLinked, Payload: issueLinkPayload(number, issue, criteria)},
+		{Type: fleet.EventIssueLinked, Payload: issueLinkPayload(number, issue, criteria, f.externalMatcher(fleet.ShapeShip))},
 	}}
 	if len(criteria) > 0 {
 		release.Events = append(release.Events, fleet.NewEvent{Type: fleetEventCriteriaSeeded,

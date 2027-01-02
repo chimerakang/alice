@@ -50,6 +50,10 @@ func newFleetTestService(t *testing.T, cfg FleetConfig) (*FleetService, *SQLiteS
 		// Reconciling asks GitHub through gh, which tests must not reach.
 		cfg.ReconcileIntervalMinutes = -1
 	}
+	// Fake agents are not sandboxed; fleet_containment_test.go covers that.
+	if cfg.Containment.Mode == "" {
+		cfg.Containment.Mode = fleetContainmentOff
+	}
 	svc, err := NewFleetService(cfg, fleetDatabase(), dbPath, "sonnet")
 	if err != nil {
 		t.Fatalf("NewFleetService: %v", err)

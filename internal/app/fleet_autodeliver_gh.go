@@ -163,7 +163,11 @@ func (ghAutoForge) Merge(ctx context.Context, dir string, number int, headSHA st
 type execAutoGit struct{}
 
 func (execAutoGit) git(ctx context.Context, dir string, args ...string) (string, error) {
-	out, err := ghFleetRun(ctx, dir, "git", args...)
+	pin, err := fleetCheckoutGitArgs(dir)
+	if err != nil {
+		return "", err
+	}
+	out, err := ghFleetRun(ctx, dir, "git", append(pin, args...)...)
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -181,7 +185,7 @@ func (g execAutoGit) MergeBase(ctx context.Context, dir, a, b string) (string, e
 }
 
 func (g execAutoGit) Dirty(ctx context.Context, dir string) (bool, error) {
-	out, err := g.git(ctx, dir, "status", "--porcelain", "--untracked-files=normal")
+	out, err := g.git(ctx, dir, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty")
 	return out != "", err
 }
 

@@ -204,8 +204,10 @@ export const fleetApi = {
   /** Creates an epic issue on GitHub. No task is dispatched. */
   createEpic: (req: FleetEpicRequest) => request<FleetEpicReply>("POST", "/api/fleet/epics", req, true),
   getProjectGitHub: (id: string) => request<FleetGitHubStatus>("GET", `/api/fleet/projects/${enc(id)}/github`),
-  act: (id: string, action: FleetTaskAction, body?: { text?: string; ignore_budget?: boolean; reason?: string }) =>
+  act: (id: string, action: FleetTaskAction, body?: { text?: string; ignore_budget?: boolean; reason?: string; external_action_ids?: string[] }) =>
     request<FleetTask>("POST", `/api/fleet/tasks/${enc(id)}/${action}`, body ?? {}, true),
+  runExternalActions: (id: string, ids: string[]) =>
+    request<FleetTask>("POST", `/api/fleet/tasks/${enc(id)}/run-external`, { external_action_ids: ids }, true),
 
   /** The owner's go-ahead to close a merged task's issue. It stays open, with the reason in issue_open, when a condition is not met. */
   closeIssue: (id: string) => request<FleetTask>("POST", `/api/fleet/tasks/${enc(id)}/sync-issue?close=true`, {}, true),

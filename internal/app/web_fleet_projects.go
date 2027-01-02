@@ -153,12 +153,14 @@ func (wi *WebInterface) fleetProjectWorktrees(ctx context.Context, svc *FleetSer
 			continue
 		}
 		wt := &alicev1.FleetWorktree{Path: tree.Path, Branch: tree.Branch, Missing: tree.Prunable, Orphan: true}
+		taskID := ""
 		if task, ok := byPath[fleetCanonicalPath(tree.Path)]; ok {
 			wt.TaskId, wt.TaskStatus = task.ID, string(task.Status)
 			wt.Orphan = task.Status.IsTerminal()
+			taskID = task.ID
 		}
 		if !wt.Missing {
-			if dirty, err := worktree.IsDirty(ctx, tree.Path); err == nil {
+			if dirty, err := fleetCheckoutDirty(ctx, svc, tree.Path, taskID); err == nil {
 				wt.Dirty = dirty
 			} else {
 				wt.Missing = true

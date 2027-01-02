@@ -918,6 +918,9 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 				gate := evaluateAcceptGate(state, true)
 				if gate.OK && in.Issue != nil && !issueCriteriaCovered(state, in.Issue) {
 					gate = acceptGate{Code: "criteria_changed", Message: in.t("fleet_issue_gate_criteria_changed")}
+					if onlyExternalUncovered(state, in.Issue) {
+						gate = acceptGate{Code: "external_pending", Message: in.t("fleet_issue_gate_external_pending")}
+					}
 				}
 				in.Acceptance = &gate
 			}
@@ -1023,6 +1026,25 @@ func issueCriteriaCovered(state acceptState, issue *ghissue.IssueContext) bool {
 		approved[text]--
 	}
 	return true
+}
+
+// onlyExternalUncovered reports whether every open criterion not covered by
+// an approval is one of the task's external items.
+func onlyExternalUncovered(state acceptState, issue *ghissue.IssueContext) bool {
+	external := map[string]bool{}
+	for _, item := range state.active() {
+		if item.External && item.Decision != acceptDecisionApproved {
+			external[strings.TrimSpace(item.Text)] = true
+		}
+	}
+	rest := *issue
+	rest.Checklist = nil
+	for _, item := range issue.Checklist {
+		if !external[strings.TrimSpace(item.Text)] {
+			rest.Checklist = append(rest.Checklist, item)
+		}
+	}
+	return len(external) > 0 && issueCriteriaCovered(state, &rest)
 }
 
 // settledStage reports whether later re-checks can add nothing: the change

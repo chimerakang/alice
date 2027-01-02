@@ -204,7 +204,7 @@ func fleetErrorStatus(err error) (int, string) {
 	case errors.Is(err, errFleetAnswerInvalid), errors.Is(err, errAcceptInvalid), errors.Is(err, errFleetBadRequest),
 		errors.Is(err, fleet.ErrInvalidTask), errors.Is(err, fleet.ErrInvalidProject),
 		errors.Is(err, fleet.ErrNotGitRepo), errors.Is(err, fleet.ErrInvalidNotifyMode),
-		errors.Is(err, fleet.ErrBranchNotFound):
+		errors.Is(err, fleet.ErrBranchNotFound), errors.Is(err, fleet.ErrUnknownAction):
 		return http.StatusBadRequest, "invalid"
 	case errors.Is(err, fleet.ErrTaskNotFound), errors.Is(err, fleet.ErrProjectNotFound):
 		return http.StatusNotFound, "not_found"
@@ -213,7 +213,7 @@ func fleetErrorStatus(err error) (int, string) {
 	case errors.Is(err, fleet.ErrInvalidTransition), errors.Is(err, fleet.ErrConflict),
 		errors.Is(err, fleet.ErrProjectExists), errors.Is(err, fleet.ErrIssueBusy),
 		errors.Is(err, fleet.ErrIssueClosed), errors.Is(err, fleet.ErrNothingToApprove),
-		errors.Is(err, fleet.ErrNotFastForward):
+		errors.Is(err, fleet.ErrNotFastForward), errors.Is(err, fleet.ErrNotApproved):
 		return http.StatusConflict, "conflict"
 	case errors.Is(err, fleet.ErrNoVerifyCommands):
 		// Its own code, so the dashboard can say where to set them.
@@ -289,6 +289,35 @@ func fleetListParam(r *http.Request, name string) []string {
 	return out
 }
 
+// fleetContainmentProto adds what a task declared and was flagged for: counts
+// for a card, the items themselves for the detail page.
+func fleetContainmentProto(ctx context.Context, svc *FleetService, out *alicev1.FleetTask, taskID string, detail bool) {
+	states, err := svc.Store.ExternalActions(ctx, taskID)
+	if err != nil {
+		log.Printf("[fleet] external actions of task %s: %v", taskID, err)
+	}
+	out.PendingExternalActions = int32(pendingExternal(states))
+	var flags []fleet.Suspicion
+	if _, found, err := svc.Store.LastEvent(ctx, taskID, fleet.EventSuspicious); err == nil && found {
+		if flags, err = svc.Suspicions(ctx, taskID); err != nil {
+			log.Printf("[fleet] warnings of task %s: %v", taskID, err)
+		}
+	}
+	out.SuspiciousCount = int32(len(flags))
+	if !detail {
+		return
+	}
+	for _, s := range states {
+		out.ExternalActions = append(out.ExternalActions, &alicev1.FleetExternalAction{
+			Id: s.ID, Action: s.Action, Target: s.Target, Body: s.Body, CloseReason: s.CloseReason,
+			Reason: s.Reason, Executable: s.Executable(), Executed: s.Executed, Ok: s.OK, Error: s.Error,
+		})
+	}
+	for _, f := range flags {
+		out.Suspicions = append(out.Suspicions, &alicev1.FleetSuspicion{Rule: f.Rule, Tool: f.Tool, Excerpt: f.Excerpt})
+	}
+}
+
 // ── conversions ──────────────────────────────────────────────────────────────
 
 func fleetTime(t time.Time) *timestamppb.Timestamp {
@@ -321,6 +350,7 @@ func fleetProjectProto(p fleet.Project, topics []topicBinding) *alicev1.FleetPro
 		IssueLanguage:   strings.TrimSpace(p.Bindings[FleetProjectBindingIssueLanguage]),
 		BranchPrefix:    p.BranchPrefix,
 		GithubAvailable: p.Remote != "",
+		TaskEnv:         append([]string{}, p.TaskEnv...),
 		Budget: &alicev1.FleetProjectBudget{
 			TaskCostUsd:  p.Budget.Task.CostUSD,
 			DailyCostUsd: p.Budget.Daily.CostUSD,
@@ -526,6 +556,7 @@ func (wi *WebInterface) fleetListTasks(ctx context.Context, svc *FleetService, r
 		fleetAnnotateQuestion(ctx, svc, entry, t)
 		entry.StaleDays = int32(svc.Config.staleDays(t, now))
 		entry.EndedOutside = svc.endedOutside(ctx, t)
+		fleetContainmentProto(ctx, svc, entry, t.ID, false)
 		out.Tasks = append(out.Tasks, entry)
 	}
 	return out, nil
@@ -546,6 +577,7 @@ func (wi *WebInterface) fleetTaskReply(ctx context.Context, svc *FleetService, t
 	fleetAnnotateQuestion(ctx, svc, out, task)
 	out.StaleDays = int32(svc.Config.staleDays(task, time.Now()))
 	out.EndedOutside = svc.endedOutside(ctx, task)
+	fleetContainmentProto(ctx, svc, out, task.ID, true)
 	return out
 }
 
@@ -790,6 +822,7 @@ func (wi *WebInterface) fleetRegisterProject(ctx context.Context, svc *FleetServ
 		Name:            strings.TrimSpace(req.Name),
 		TrustMode:       mode,
 		VerifyCommands:  fleetCleanCommands(req.VerifyCommands),
+		TaskEnv:         fleetCleanCommands(req.TaskEnv),
 		MaxConcurrent:   int(req.MaxConcurrent),
 		Serial:          req.Serial,
 		SkipMergeChecks: req.SkipMergeChecks,
@@ -861,6 +894,7 @@ func (wi *WebInterface) fleetUpdateProject(ctx context.Context, svc *FleetServic
 			}
 			p.TrustMode = mode
 			p.VerifyCommands = fleetCleanCommands(req.VerifyCommands)
+			p.TaskEnv = fleetCleanCommands(req.TaskEnv)
 			p.MaxConcurrent = int(req.MaxConcurrent)
 			p.Serial = req.Serial
 			p.SkipMergeChecks = req.SkipMergeChecks
@@ -1056,10 +1090,21 @@ func (wi *WebInterface) fleetTaskAction(ctx context.Context, svc *FleetService, 
 		task, err = svc.AnswerQuestion(ctx, actor, id, set)
 	case fleetOpFinishEvidence:
 		task, err = svc.FinishEvidence(ctx, actor, id)
-	case "approve":
-		task, err = svc.Approve(ctx, actor, id, false)
-	case "merge":
-		task, err = svc.Approve(ctx, actor, id, true)
+	case "approve", "merge":
+		var req alicev1.FleetApproveRequest
+		if err := readFleetBody(r, &req); err != nil {
+			return nil, err
+		}
+		task, err = svc.ApproveWithActions(ctx, actor, id, action == "merge", req.ExternalActionIds)
+	case fleetOpRunExternal:
+		var req alicev1.FleetApproveRequest
+		if err := readFleetBody(r, &req); err != nil {
+			return nil, err
+		}
+		if len(req.ExternalActionIds) == 0 {
+			return nil, fleetBadRequest("external_action_ids is required")
+		}
+		task, err = svc.RunExternalActions(ctx, actor, id, req.ExternalActionIds)
 	case "pass":
 		task, err = svc.Pass(ctx, actor, id)
 	case "discard":

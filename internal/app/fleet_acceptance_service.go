@@ -154,6 +154,24 @@ func (f *FleetService) acceptanceFrom(ctx context.Context, taskID string, taskEv
 		st, fresh = foldAcceptance(entries), true
 	}
 	_ = fresh
+	return f.markExternal(ctx, taskID, st)
+}
+
+// markExternal flags the items of a ship task that are external writes.
+func (f *FleetService) markExternal(ctx context.Context, taskID string, st acceptState) (acceptState, error) {
+	task, err := f.Store.GetTask(ctx, taskID)
+	if errors.Is(err, fleet.ErrTaskNotFound) {
+		return st, nil
+	}
+	if err != nil {
+		return st, err
+	}
+	if task.Shape != fleet.ShapeShip {
+		return st, nil
+	}
+	for i := range st.Items {
+		st.Items[i].External = f.ExternalItems.External(st.Items[i].Text)
+	}
 	return st, nil
 }
 
@@ -311,7 +329,7 @@ func (f *FleetService) DispatchIssueWith(ctx context.Context, actor fleet.Actor,
 	criteria := openCriteria(issue)
 	in := fleet.NewTask{
 		ProjectID: req.ProjectID, Shape: req.Shape, Model: req.Model, Priority: req.Priority, Budget: req.Budget,
-		Goal:   f.Config.Questions.shipGoal(req.Shape, fleetDispatchGoal(req.Shape, acceptanceGoal(req.Issue, issue, criteria))),
+		Goal:   f.Config.Questions.shipGoal(req.Shape, fleetDispatchGoal(req.Shape, acceptanceGoal(req.Issue, issue, criteria, f.externalMatcher(req.Shape)))),
 		Source: fleet.Source{Kind: fleet.SourceIssue, IssueNumber: req.Issue},
 	}
 	if len(unmet) > 0 {
@@ -323,7 +341,7 @@ func (f *FleetService) DispatchIssueWith(ctx context.Context, actor fleet.Actor,
 	if err != nil {
 		return fleet.Task{}, err
 	}
-	_, _ = f.Store.AppendEvent(ctx, task.ID, fleet.EventIssueLinked, issueLinkPayload(req.Issue, issue, criteria))
+	_, _ = f.Store.AppendEvent(ctx, task.ID, fleet.EventIssueLinked, issueLinkPayload(req.Issue, issue, criteria, f.externalMatcher(req.Shape)))
 	if rerouted != "" {
 		_, _ = f.Store.AppendEvent(ctx, task.ID, fleetEventDispatchRerouted, map[string]any{
 			"from": fleet.ShapeShip, "to": fleet.ShapeScout, "reason": issueGateReasonResearch, "matched": rerouted,
@@ -423,7 +441,7 @@ func issueRefs(numbers []int) string {
 const fleetEventDispatchRerouted = "dispatch.rerouted"
 
 const fleetShipDeliveryInstructions = `Fleet delivery rules:
-Keep all changes in this task's worktree. Do not push commits, open or merge pull requests, or write to issues or other remote services. Fleet handles repository delivery. If the task requires any other remote write, list it in your final report as a proposed action with its target and reason, and leave it for the owner to review. Read-only remote queries are allowed. If you need an unavailable credential, report the blocker without searching for credentials outside the worktree.`
+Keep all changes in this task's worktree. Do not push commits, open or merge pull requests, or write to issues or other remote services. Fleet handles repository delivery. If the task requires any other remote write, declare it in the external-actions block at the end of your final message, with its target and reason, and leave it for the owner to choose. Read-only remote queries are allowed. If you need an unavailable credential, report the blocker without searching for credentials outside the worktree.`
 
 func fleetDispatchGoal(shape fleet.Shape, goal string) string {
 	if (shape == "" || shape == fleet.ShapeShip) && strings.TrimSpace(goal) != "" {
@@ -432,11 +450,27 @@ func fleetDispatchGoal(shape fleet.Shape, goal string) string {
 	return goal
 }
 
-func acceptanceGoal(number int, issue *ghissue.IssueContext, items []acceptCriterion) string {
+// acceptanceGoal writes a dispatched issue's goal. Items isExternal accepts
+// are listed apart, as external writes to declare rather than perform.
+func acceptanceGoal(number int, issue *ghissue.IssueContext, all []acceptCriterion, isExternal func(string) bool) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Work on GitHub issue #%d: %s\n", number, strings.TrimSpace(issue.Title))
 	if body := strings.TrimSpace(issue.Body); body != "" {
 		sb.WriteString("\n" + body + "\n")
+	}
+	var items, external []acceptCriterion
+	for _, it := range all {
+		if isExternal != nil && isExternal(it.Text) {
+			external = append(external, it)
+		} else {
+			items = append(items, it)
+		}
+	}
+	if len(external) > 0 {
+		sb.WriteString("\n" + fleet.AfterApprovalNote + "\n\n")
+		for _, it := range external {
+			fmt.Fprintf(&sb, "- %s\n", it.Text)
+		}
 	}
 	if len(items) == 0 {
 		sb.WriteString("\nDo not edit the issue yourself.")

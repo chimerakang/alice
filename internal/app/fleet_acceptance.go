@@ -167,6 +167,9 @@ type acceptItem struct {
 	ID      string
 	Text    string
 	Version int // criteria version in which this text took effect
+	// External marks an item that is an external write, carried out only
+	// after approval: not the agent's to complete and not part of the gate.
+	External bool
 
 	Report   string // evidence_submitted | needs_evidence | awaiting_external | not_reported
 	Evidence []acceptEvidence
@@ -217,9 +220,20 @@ func (s acceptState) active() []acceptItem {
 	return out
 }
 
+// required returns the active items that must be approved before closing.
+func (s acceptState) required() []acceptItem {
+	var out []acceptItem
+	for _, it := range s.active() {
+		if !it.External {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
 // Counts reports how many items are approved, and how many there are.
 func (s acceptState) Counts() (approved, total int) {
-	for _, it := range s.active() {
+	for _, it := range s.required() {
 		total++
 		if it.Decision == acceptDecisionApproved {
 			approved++
@@ -567,7 +581,7 @@ func evaluateAcceptGate(st acceptState, deliveryDone bool) acceptGate {
 		return acceptGate{OK: true}
 	}
 	var open []string
-	for _, it := range st.active() {
+	for _, it := range st.required() {
 		if it.Decision != acceptDecisionApproved {
 			open = append(open, it.ID)
 		}

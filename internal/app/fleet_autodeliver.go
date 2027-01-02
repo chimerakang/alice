@@ -34,8 +34,9 @@ import (
 //
 // The independent review is #304's own FleetReviewGate, asked for the base
 // the pull request delivers on (see autoSnapshot.Base and explainReview).
-// The containment check (#208) is not built yet, so for now every task stops
-// at containment_unverified: nothing is merged automatically until it is.
+// A task is only delivered when its record shows that it ran contained
+// throughout (#208, FleetContainmentPassed); otherwise it stops at
+// containment_unverified.
 //
 // Every step is recorded in fleet_auto_deliveries before the remote is
 // written, so a restart or a second call never opens a second pull request,
@@ -908,8 +909,18 @@ func (a *fleetAutoDeliverer) verifyAcceptance(ctx context.Context, task fleet.Ta
 	for _, f := range snap.Files {
 		changed[f] = true
 	}
+	// Which external writes are carried out is the owner's choice, made with
+	// the approval (#208).
+	if states, err := a.svc.Store.ExternalActions(ctx, task.ID); err != nil {
+		return stopAt(autoBlockAcceptGate, err.Error())
+	} else if n := pendingExternal(states); n > 0 {
+		return stopAt(autoBlockItemManual, fmt.Sprintf("%d declared external action(s) wait for the owner", n))
+	}
 	var toApprove []string
 	for _, it := range st.active() {
+		if it.External {
+			return stopAt(autoBlockItemManual, it.ID+" is carried out after approval: "+fleetClip(it.Text, 120))
+		}
 		switch it.Decision {
 		case acceptDecisionExternal:
 			return stopAt(autoBlockItemExternal, it.ID)

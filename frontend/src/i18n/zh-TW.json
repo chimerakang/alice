@@ -898,6 +898,7 @@
       "reason_acceptance_items_not_approved": "驗收項目尚未核可（{{detail}}）",
       "reason_acceptance_unreadable": "無法讀取逐項驗收紀錄",
       "reason_acceptance_criteria_changed": "GitHub issue 的驗收條件已更新，請重新確認",
+      "reason_acceptance_external_pending": "仍有「核准後執行」的對外項目未在 issue 上勾選",
       "reason_issue_unreadable": "無法讀取 issue",
       "reason_sibling": "關聯任務 {{detail}} 尚未完成"
     },
@@ -1245,7 +1246,9 @@
       "orphan": "孤兒",
       "missing": "目錄不存在",
       "error_concurrent": "並行上限需為 1 以上的整數。",
-      "error_budget": "預算需為 0 以上的金額；留空表示沿用預設。"
+      "error_budget": "預算需為 0 以上的金額；留空表示沿用預設。",
+      "task_env": "可提供給任務的環境變數（每行一個）",
+      "task_env_help": "只列名稱，值由 Alice 的環境提供；NAME=HOST_NAME 可改名。沒有列出的變數不會交給任務。"
     },
     "costs": {
       "quota_blocked": "後端額度已用盡",
@@ -1557,6 +1560,36 @@
       },
       "instruction_files": "變更了會影響 AI 行為的指示檔：{{files}}",
       "refused_reads": "審查 AI 要求讀取但被拒絕的檔案：{{files}}"
+    },
+    "containment": {
+      "warnings": "此任務有 {{count}} 個可疑操作",
+      "warnings_help": "這是提醒，不代表操作成功；任務沙箱會阻擋對外寫入與讀取機密。",
+      "rule": {
+        "credential_access": "存取憑證或設定檔",
+        "system_install": "安裝套件或改動主機",
+        "external_write": "對外寫入指令"
+      },
+      "actions_title": "待執行的對外動作",
+      "help_pending": "預設不勾選。勾選的項目會在你核准任務後由 Fleet 代為執行。",
+      "help_done": "任務已核准。勾選後可執行尚未執行或失敗的項目。",
+      "help_cancelled": "任務已取消，這些動作不會執行。",
+      "action": {
+        "issue_comment": "在 issue 留言",
+        "issue_close": "關閉 issue",
+        "issue_reopen": "重開 issue",
+        "pr_comment": "在 PR 留言",
+        "pr_close": "關閉 PR",
+        "manual": "需手動處理"
+      },
+      "manual": "Fleet 不會代為執行",
+      "ran": "已執行",
+      "failed": "執行失敗",
+      "reason": "理由：{{reason}}",
+      "run": "執行勾選的 {{count}} 項",
+      "selected": "核准時會一併執行 {{count}} 個對外動作",
+      "card_warnings": "🚨 {{count}} 個可疑操作",
+      "card_pending": "📮 {{count}} 個對外動作待執行",
+      "after_approval": "核准後執行"
     }
   },
   "auth": {

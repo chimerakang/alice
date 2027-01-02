@@ -709,6 +709,10 @@ func Main() {
 			log.Printf("[fleet] warning: %s", msg)
 		}
 	}
+	config.Fleet.webPort = config.WebPort
+	if config.Fleet.Containment.off() {
+		log.Printf("⚠️ Warning: fleet.containment is off: ship tasks run with your own access")
+	}
 	svc, err := NewFleetService(config.Fleet, fleetDatabase(), config.DatabasePath, config.Model)
 	if err == nil {
 		svc.Routing = config.ModelRouting

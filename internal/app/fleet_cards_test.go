@@ -121,7 +121,9 @@ func newCardEnv(t *testing.T) *cardEnv {
 		globalStorage = prev
 		storage.Close()
 	})
-	svc, err := NewFleetService(FleetConfig{Enabled: true}, storage.db, dbPath, "sonnet")
+	// Fake agents are not sandboxed; fleet_containment_test.go covers that.
+	cfg := FleetConfig{Enabled: true, Containment: FleetContainmentConfig{Mode: fleetContainmentOff}}
+	svc, err := NewFleetService(cfg, storage.db, dbPath, "sonnet")
 	if err != nil {
 		t.Fatalf("NewFleetService: %v", err)
 	}

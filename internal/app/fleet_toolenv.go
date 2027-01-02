@@ -282,6 +282,13 @@ func toolStandardDirs() []string {
 // from a shell startup file, and base is not modified. A project that sets
 // nothing gets base with the standard directories on PATH.
 func toolEnvironment(base []string, cfg FleetProjectToolsConfig, extraDirs []string) []string {
+	return toolEnvironmentFrom(base, base, cfg, extraDirs)
+}
+
+// toolEnvironmentFrom is toolEnvironment with "${NAME}" read from host. They
+// differ for a contained ship task, whose base holds next to nothing: a
+// variable the project names is handed to it, the rest of host is not.
+func toolEnvironmentFrom(base, host []string, cfg FleetProjectToolsConfig, extraDirs []string) []string {
 	env := map[string]string{}
 	var order []string
 	set := func(k, v string) {
@@ -295,8 +302,8 @@ func toolEnvironment(base []string, cfg FleetProjectToolsConfig, extraDirs []str
 			set(k, v)
 		}
 	}
-	baseLookup := func(name string) string {
-		for _, kv := range base {
+	hostLookup := func(name string) string {
+		for _, kv := range host {
 			if k, v, ok := strings.Cut(kv, "="); ok && k == name {
 				return v
 			}
@@ -314,7 +321,7 @@ func toolEnvironment(base []string, cfg FleetProjectToolsConfig, extraDirs []str
 			continue
 		}
 		set(k, toolEnvRef.ReplaceAllStringFunc(v, func(m string) string {
-			return baseLookup(m[2 : len(m)-1])
+			return hostLookup(m[2 : len(m)-1])
 		}))
 	}
 	front := append(append([]string{}, extraDirs...), cfg.PathPrepend...)
@@ -616,10 +623,14 @@ func checkProjectTools(ctx context.Context, projectID string, cfg FleetProjectTo
 // names the required tools that cannot be found at all. A project with no
 // settings gets base back unchanged.
 func effectiveToolEnv(base []string, cfg FleetProjectToolsConfig) (env []string, missing []string) {
+	return effectiveToolEnvFrom(base, base, cfg)
+}
+
+func effectiveToolEnvFrom(base, host []string, cfg FleetProjectToolsConfig) (env []string, missing []string) {
 	if !cfg.configured() {
 		return base, nil
 	}
-	checked := toolEnvironment(base, cfg, nil)
+	checked := toolEnvironmentFrom(base, host, cfg, nil)
 	dirs := splitPathList(envValue(checked, "PATH"))
 	var extra []string
 	for _, spec := range cfg.Tools {
@@ -635,13 +646,13 @@ func effectiveToolEnv(base []string, cfg FleetProjectToolsConfig) (env []string,
 			}
 		}
 	}
-	return toolEnvironment(base, cfg, extra), missing
+	return toolEnvironmentFrom(base, host, cfg, extra), missing
 }
 
 // environmentFor is the fleet's EnvFunc: it gives a task's agent and its
 // verify commands the project's environment. base is the host environment
-// already cleaned for an agent; only what the project declares is added to
-// it, so nothing reaches the agent that did not before. Errors name tools
+// already cleaned for an agent, or for a contained ship task the little it is
+// given; only what the project declares is added to it. Errors name tools
 // and settings, never values.
 func (f *FleetService) environmentFor(ctx context.Context, project fleet.Project, task fleet.Task, base []string) ([]string, error) {
 	return projectEnvironment(f.Config.ProjectTools, ctx, project, task, base)
@@ -655,7 +666,7 @@ func projectEnvironment(tools map[string]FleetProjectToolsConfig, _ context.Cont
 	if err := cfg.validate(); err != nil {
 		return nil, fmt.Errorf("fleet.project_tools.%s is invalid: %w", project.ID, err)
 	}
-	env, missing := effectiveToolEnv(base, cfg)
+	env, missing := effectiveToolEnvFrom(base, toolBaseEnv(), cfg)
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("required tools not found for project %s: %s", project.ID, strings.Join(missing, ", "))
 	}

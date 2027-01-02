@@ -26,6 +26,8 @@ interface Props {
   /** Called with the task as the server returned it after a command. */
   onDone?: (task: FleetTask) => void;
   compact?: boolean;
+  /** External actions ticked by the owner, run when the task is landed. */
+  externalActionIds?: string[];
 }
 
 /**
@@ -33,7 +35,7 @@ interface Props {
  * discarding ask first. A refusal is shown where it happened, and a missing
  * or wrong API token is asked for on the spot.
  */
-export default function FleetActions({ task, onDone, compact = false }: Props) {
+export default function FleetActions({ task, onDone, compact = false, externalActionIds }: Props) {
   const { t } = useTranslation();
   const putTask = useFleetStore((s) => s.putTask);
   const [busy, setBusy] = useState<FleetTaskAction | null>(null);
@@ -51,7 +53,8 @@ export default function FleetActions({ task, onDone, compact = false }: Props) {
   const question = task.question;
 
   function run(action: FleetTaskAction, body?: { text?: string }) {
-    return send(action, () => fleetApi.act(task.id, action, body));
+    const landing = action === "approve" || action === "merge";
+    return send(action, () => fleetApi.act(task.id, action, landing && externalActionIds?.length ? { external_action_ids: externalActionIds } : body));
   }
 
   async function answer(questionId: string, answers: FleetAnswer[], note: string) {
@@ -128,6 +131,12 @@ export default function FleetActions({ task, onDone, compact = false }: Props) {
           </button>
         ))}
       </div>
+
+      {externalActionIds && externalActionIds.length > 0 && actions.some((x) => x === "approve" || x === "merge") && (
+        <p className="text-xs text-warning" data-testid="fleet-external-selected">
+          {t("fleet.containment.selected", { count: externalActionIds.length })}
+        </p>
+      )}
 
       {task.status === "needs_decision" && task.session_id && (
         <p className="text-xs text-gray-400" data-testid="fleet-retry-vs-reply">

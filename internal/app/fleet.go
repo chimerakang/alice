@@ -195,6 +195,12 @@ type FleetConfig struct {
 	// that mean it stopped for a reason unrelated to model ability (quota,
 	// budget, lost process). Custom entries extend the built-in list.
 	NoEscalateReasons []string `json:"no_escalate_reasons"`
+	// Containment keeps ship tasks inside their checkout until approval.
+	Containment FleetContainmentConfig `json:"containment"`
+
+	// webPort is Alice's own API port, which tasks must not reach. Set by
+	// main from the top-level web_port.
+	webPort string
 }
 
 // defaultFleetVerifyStepTimeout is the cap on one verify command when
@@ -269,6 +275,8 @@ type FleetService struct {
 	// project and writes it back in separate steps, so two partial updates
 	// at once could otherwise drop one of them.
 	reviewSettingsMu sync.Mutex
+	// ExternalItems recognizes acceptance items that are external writes.
+	ExternalItems fleet.ItemMatcher
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -364,11 +372,33 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 		DefaultModel:     defaultModel,
 		Budget:           budget,
 	}
-	deliverer := &fleet.Deliverer{Store: store, DirectPRDoneOnMerge: cfg.DirectPRDoneOnMerge,
+	appDir, err := os.Getwd()
+	if err != nil {
+		return nil, fmt.Errorf("fleet: working directory: %w", err)
+	}
+	containment, err := cfg.Containment.build(appDir, filepath.Join(dataDir, fleetStateDirName), databasePath, cfg.webPort)
+	if err != nil {
+		return nil, err
+	}
+	if containment != nil {
+		if containment.StateRoot, err = filepath.Abs(containment.StateRoot); err != nil {
+			return nil, fmt.Errorf("fleet state directory: %w", err)
+		}
+	}
+	suspects, err := fleet.NewSuspectMatcher(cfg.Containment.SuspectRules)
+	if err != nil {
+		return nil, fmt.Errorf("fleet.containment.suspect_rules: %w", err)
+	}
+	externalItems, err := fleet.NewItemMatcher(cfg.Containment.ExternalItemPatterns)
+	if err != nil {
+		return nil, fmt.Errorf("fleet.containment.external_item_patterns: %w", err)
+	}
+	runner.Containment, runner.Suspects = containment, suspects
+	deliverer := &fleet.Deliverer{Store: store, DirectPRDoneOnMerge: cfg.DirectPRDoneOnMerge, NoHooks: containment != nil,
 		Forge: &fleetMergeForge{Forge: fleet.GitHub{}, Grace: cfg.mergeChecksGrace(), Activity: ghPRActivity}}
 	// The tracker still ticks checklist items; what the issue is told, and
 	// when it is closed, is FleetIssueSync's.
-	issues := &fleet.IssueTracker{Store: store, NoComments: true}
+	issues := &fleet.IssueTracker{Store: store, NoComments: true, ExternalItems: externalItems}
 	// One value on both, so the agent and its verify commands get the same
 	// environment; a project with no settings gets the base unchanged.
 	envs := fleet.NewEnvironments(func(ctx context.Context, p fleet.Project, t fleet.Task, base []string) ([]string, error) {
@@ -378,7 +408,7 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 	sched := &fleet.Scheduler{
 		Store:              store,
 		Runner:             runner,
-		Verifier:           &fleet.Verifier{Store: store, ReportRoot: runner.ReportRoot, StepTimeout: verifyStepTimeout, Environments: envs},
+		Verifier:           &fleet.Verifier{Store: store, ReportRoot: runner.ReportRoot, StepTimeout: verifyStepTimeout, Environments: envs, Containment: containment},
 		Deliverer:          deliverer,
 		Issues:             issues,
 		MaxConcurrent:      cfg.MaxConcurrent,
@@ -390,15 +420,16 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 		return nil, err
 	}
 	svc := &FleetService{
-		Accept:    accept,
-		Config:    cfg,
-		TrustMode: mode,
-		Store:     store,
-		Runner:    runner,
-		Scheduler: sched,
-		Watcher:   &fleet.Watcher{Store: store, Runner: runner},
-		Commander: &fleet.Commander{Store: store, Scheduler: sched, Deliverer: deliverer, Issues: issues},
-		Bus:       &fleet.Bus{Store: store},
+		ExternalItems: externalItems,
+		Accept:        accept,
+		Config:        cfg,
+		TrustMode:     mode,
+		Store:         store,
+		Runner:        runner,
+		Scheduler:     sched,
+		Watcher:       &fleet.Watcher{Store: store, Runner: runner},
+		Commander:     &fleet.Commander{Store: store, Scheduler: sched, Deliverer: deliverer, Issues: issues},
+		Bus:           &fleet.Bus{Store: store},
 		IssueSync: &FleetIssueSync{Store: store, Host: ghFleetIssueHost{}, DefaultLanguage: cfg.IssueLanguage,
 			PushRecheckInterval: time.Duration(cfg.LocalPushRecheckMinutes) * time.Minute,
 			PushRecheckWindow:   time.Duration(cfg.LocalPushRecheckDays) * 24 * time.Hour},

@@ -46,6 +46,8 @@ export interface FleetProject {
   branch_prefix: string;
   budget: FleetProjectBudget | null;
   topics: FleetTopic[];
+  /** Variable names a ship task is given, as NAME or NAME=HOST_NAME. */
+  task_env?: string[];
   created_at: string | null;
   updated_at: string | null;
   github_available: boolean;
@@ -180,6 +182,33 @@ export interface FleetTask {
   issue_url?: string;
   /** Non-fatal warning from dispatch, e.g. epic update failed. */
   warning?: string;
+  /** Tool calls flagged as suspicious. */
+  suspicious_count?: number;
+  /** Declared external actions not yet carried out. */
+  pending_external_actions?: number;
+  /** Task detail only. */
+  external_actions?: FleetExternalAction[];
+  suspicions?: FleetSuspicion[];
+}
+
+export interface FleetExternalAction {
+  id: string;
+  action: string;
+  target: string;
+  body: string;
+  close_reason: string;
+  reason: string;
+  /** False for actions the fleet never runs itself. */
+  executable: boolean;
+  executed: boolean;
+  ok: boolean;
+  error: string;
+}
+
+export interface FleetSuspicion {
+  rule: string;
+  tool: string;
+  excerpt: string;
 }
 
 export interface FleetEvent {
@@ -306,6 +335,8 @@ export interface FleetAcceptanceItem {
   blocker: { missing: string; owner: string } | null;
   round: number;
   decision: FleetAcceptanceDecision;
+  /** An external write, carried out after approval; not part of the gate. */
+  external?: boolean;
   note: string;
   decided_by: string;
   reopened: "" | "criteria_changed" | "evidence_changed";
@@ -448,6 +479,7 @@ export interface FleetProjectRequest {
   /** Empty or absent leaves the target branch unchanged. */
   default_branch?: string;
   branch_prefix?: string;
+  task_env?: string[];
 }
 
 export interface FleetIssue {

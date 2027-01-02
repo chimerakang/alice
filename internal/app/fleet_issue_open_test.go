@@ -320,7 +320,7 @@ func TestSyncResultsWakeWaitingTasks(t *testing.T) {
 // Every reason the API can give has words on the dashboard.
 func TestIssueOpenReasonsHaveDashboardTexts(t *testing.T) {
 	codes := []string{"not_authorized", "local_only", "remote_unread", "no_checks", "checks_failed", "no_item_record", "no_criteria", "items_open",
-		"issue_unreadable", "sibling", "acceptance_unreadable", "acceptance_criteria_changed", "acceptance_" + acceptGateItemsOpen}
+		"issue_unreadable", "sibling", "acceptance_unreadable", "acceptance_criteria_changed", "acceptance_external_pending", "acceptance_" + acceptGateItemsOpen}
 	for _, lang := range []string{"zh-TW", "en"} {
 		raw, err := os.ReadFile("../../frontend/src/i18n/" + lang + ".json")
 		if err != nil {

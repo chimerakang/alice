@@ -55,6 +55,9 @@ message FleetProject {
   // True when the fleet closes an issue once its task is merged and every
   // other condition for closing holds. Approving a merge never implies it.
   bool issue_auto_close = 18;
+  // The only credentials and settings a contained ship task of this project
+  // is given, as NAME or NAME=HOST_NAME. Names only; values are never sent.
+  repeated string task_env = 19;
 }
 
 message FleetProjectList {
@@ -144,6 +147,13 @@ message FleetTask {
   // Set on a done ship task whose change is merged while its issue is still
   // open, as of the last issue sync.
   FleetIssueOpen issue_open = 44;
+  // How many tool calls were flagged as suspicious.
+  int32 suspicious_count = 45;
+  // Declared external actions not yet carried out.
+  int32 pending_external_actions = 46;
+  // Detail only: the declared external actions and the flagged tool calls.
+  repeated FleetExternalAction external_actions = 47;
+  repeated FleetSuspicion suspicions = 48;
 }
 
 // FleetIssueOpen is why the issue of a merged task is open. POST
@@ -154,7 +164,8 @@ message FleetIssueOpen {
   // condition that is not met: "local_only", "remote_unread", "no_checks",
   // "checks_failed", "no_item_record", "no_criteria", "items_open",
   // "acceptance_items_not_approved", "acceptance_unreadable",
-  // "acceptance_criteria_changed", "issue_unreadable" or "sibling".
+  // "acceptance_criteria_changed", "acceptance_external_pending",
+  // "issue_unreadable" or "sibling".
   string reason = 1;
   // What the reason is about: a count for "items_open", item IDs for
   // "acceptance_items_not_approved", a task ID for "sibling".
@@ -224,6 +235,36 @@ message FleetAnswer {
   int32 option = 1;
   // An answer in words, or a note on the chosen option.
   string text = 2;
+}
+
+// A change outside the task's checkout that the agent declared instead of
+// making. The fleet carries out the ones the owner selects after approval.
+message FleetExternalAction {
+  string id = 1;
+  // "issue.comment", "issue.close", "issue.reopen", "pr.comment",
+  // "pr.close" or "manual" (never executed by the fleet).
+  string action = 2;
+  string target = 3;
+  string body = 4;
+  string close_reason = 5;
+  string reason = 6;
+  bool executable = 7;
+  // Whether it was attempted, and how the latest attempt went.
+  bool executed = 8;
+  bool ok = 9;
+  string error = 10;
+}
+
+message FleetSuspicion {
+  // "credential_access", "system_install", "external_write" or a configured id.
+  string rule = 1;
+  string tool = 2;
+  string excerpt = 3;
+}
+
+// Body of POST /api/fleet/tasks/{id}/approve, /merge and /run-external.
+message FleetApproveRequest {
+  repeated string external_action_ids = 1;
 }
 
 // FleetBlockedAction is a command that cannot be carried out right now.
@@ -401,6 +442,8 @@ message FleetAcceptanceItem {
   // criteria_changed | evidence_changed when an approval was withdrawn.
   string reopened = 11;
   repeated FleetAcceptanceHistory history = 12;
+  // An external write, carried out only after approval; not part of the gate.
+  bool external = 13;
 }
 
 message FleetCriteriaChange {
@@ -621,6 +664,8 @@ message FleetProjectRequest {
   bool skip_merge_checks = 11;
   // See FleetProject.issue_auto_close. Left out, it is false.
   bool issue_auto_close = 12;
+  // See FleetProject.task_env. On an update, an unset list clears it.
+  repeated string task_env = 13;
 }
 
 // An open GitHub issue of a project, as offered for dispatch.

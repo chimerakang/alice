@@ -126,6 +126,13 @@
       "interval_seconds": 120,
       "max_forge_attempts": 3
     },
+    "containment": {
+      "mode": "sandbox",
+      "github_read_token_env": "ALICE_GITHUB_READ_TOKEN",
+      "deny_read": [],
+      "extra_write": [],
+      "deny_local_ports": []
+    },
     "reconcile_interval_minutes": 10,
     "stale_after_days": 7,
     "issue_language": "zh-TW",

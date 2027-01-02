@@ -66,6 +66,7 @@ export interface ProjectDraft {
   branch_prefix: string;
   trust_mode: FleetTrustMode;
   verify: string;
+  task_env: string;
   max_concurrent: string;
   serial: boolean;
   skip_merge_checks: boolean;
@@ -83,6 +84,7 @@ export function projectDraft(p: FleetProject): ProjectDraft {
     branch_prefix: p.branch_prefix ?? "",
     trust_mode: p.trust_mode,
     verify: (p.verify_commands ?? []).join("\n"),
+    task_env: (p.task_env ?? []).join("\n"),
     max_concurrent: String(p.max_concurrent || 1),
     serial: Boolean(p.serial),
     skip_merge_checks: Boolean(p.skip_merge_checks),
@@ -108,6 +110,7 @@ export function projectRequest(d: ProjectDraft): { req: FleetProjectRequest | nu
       branch_prefix: d.branch_prefix.trim(),
       trust_mode: d.trust_mode,
       verify_commands: d.verify.split("\n").map((l) => l.trim()).filter(Boolean),
+      task_env: d.task_env.split("\n").map((l) => l.trim()).filter(Boolean),
       max_concurrent: concurrent,
       serial: d.serial,
       skip_merge_checks: d.skip_merge_checks,
