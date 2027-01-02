@@ -155,8 +155,11 @@ type FleetProject struct {
 	IssueLanguage string `protobuf:"bytes,16,opt,name=issue_language,json=issueLanguage,proto3" json:"issue_language,omitempty"`
 	// True when its pull requests are merged without waiting for their checks.
 	SkipMergeChecks bool `protobuf:"varint,17,opt,name=skip_merge_checks,json=skipMergeChecks,proto3" json:"skip_merge_checks,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// True when the fleet closes an issue once its task is merged and every
+	// other condition for closing holds. Approving a merge never implies it.
+	IssueAutoClose bool `protobuf:"varint,18,opt,name=issue_auto_close,json=issueAutoClose,proto3" json:"issue_auto_close,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *FleetProject) Reset() {
@@ -308,6 +311,13 @@ func (x *FleetProject) GetSkipMergeChecks() bool {
 	return false
 }
 
+func (x *FleetProject) GetIssueAutoClose() bool {
+	if x != nil {
+		return x.IssueAutoClose
+	}
+	return false
+}
+
 type FleetProjectList struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Projects      []*FleetProject        `protobuf:"bytes,1,rep,name=projects,proto3" json:"projects,omitempty"`
@@ -433,8 +443,11 @@ type FleetTask struct {
 	// depends on are done. It is not executable: it takes no slot and runs no
 	// agent. Absent on a queued task that only waits for a slot.
 	DependencyWait *FleetDependencyWait `protobuf:"bytes,43,opt,name=dependency_wait,json=dependencyWait,proto3" json:"dependency_wait,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Set on a done ship task whose change is merged while its issue is still
+	// open, as of the last issue sync.
+	IssueOpen     *FleetIssueOpen `protobuf:"bytes,44,opt,name=issue_open,json=issueOpen,proto3" json:"issue_open,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FleetTask) Reset() {
@@ -768,6 +781,75 @@ func (x *FleetTask) GetDependencyWait() *FleetDependencyWait {
 	return nil
 }
 
+func (x *FleetTask) GetIssueOpen() *FleetIssueOpen {
+	if x != nil {
+		return x.IssueOpen
+	}
+	return nil
+}
+
+// FleetIssueOpen is why the issue of a merged task is open. POST
+// /api/fleet/tasks/{id}/sync-issue?close=true closes it, unless reason names
+// a condition that is not met.
+type FleetIssueOpen struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// "not_authorized" when only the owner's go-ahead is missing. Otherwise the
+	// condition that is not met: "local_only", "remote_unread", "no_checks",
+	// "checks_failed", "no_item_record", "no_criteria", "items_open",
+	// "acceptance_items_not_approved", "acceptance_unreadable",
+	// "acceptance_criteria_changed", "issue_unreadable" or "sibling".
+	Reason string `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
+	// What the reason is about: a count for "items_open", item IDs for
+	// "acceptance_items_not_approved", a task ID for "sibling".
+	Detail        string `protobuf:"bytes,2,opt,name=detail,proto3" json:"detail,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FleetIssueOpen) Reset() {
+	*x = FleetIssueOpen{}
+	mi := &file_alice_v1_fleet_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FleetIssueOpen) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FleetIssueOpen) ProtoMessage() {}
+
+func (x *FleetIssueOpen) ProtoReflect() protoreflect.Message {
+	mi := &file_alice_v1_fleet_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FleetIssueOpen.ProtoReflect.Descriptor instead.
+func (*FleetIssueOpen) Descriptor() ([]byte, []int) {
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *FleetIssueOpen) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *FleetIssueOpen) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
 // FleetDependencyWait is why a task cannot start yet.
 type FleetDependencyWait struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -786,7 +868,7 @@ type FleetDependencyWait struct {
 
 func (x *FleetDependencyWait) Reset() {
 	*x = FleetDependencyWait{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[5]
+	mi := &file_alice_v1_fleet_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -798,7 +880,7 @@ func (x *FleetDependencyWait) String() string {
 func (*FleetDependencyWait) ProtoMessage() {}
 
 func (x *FleetDependencyWait) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[5]
+	mi := &file_alice_v1_fleet_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -811,7 +893,7 @@ func (x *FleetDependencyWait) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetDependencyWait.ProtoReflect.Descriptor instead.
 func (*FleetDependencyWait) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{5}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *FleetDependencyWait) GetState() string {
@@ -853,20 +935,25 @@ func (x *FleetDependencyWait) GetCheckedAt() *timestamppb.Timestamp {
 type FleetDependencyBlocker struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Issue int32                  `protobuf:"varint,1,opt,name=issue,proto3" json:"issue,omitempty"`
-	// "open", "not_completed" (closed without being done), "cycle", "self",
+	// "open", "close_pending" (open, but its work is merged and only closing
+	// the issue is left; see task_id), "not_completed" (closed without being done), "cycle", "self",
 	// "not_landed" (done, but not in the target branch yet), "issue_busy"
 	// (another task handles the waiting issue itself) or "unknown".
 	State  string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
 	Detail string `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
 	// The issue's web address, or empty when it is not known.
-	Url           string `protobuf:"bytes,4,opt,name=url,proto3" json:"url,omitempty"`
+	Url string `protobuf:"bytes,4,opt,name=url,proto3" json:"url,omitempty"`
+	// With "close_pending", the finished task whose issue is to be closed.
+	TaskId string `protobuf:"bytes,5,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	// With "close_pending", why that issue is open. Absent once it is closed.
+	IssueOpen     *FleetIssueOpen `protobuf:"bytes,6,opt,name=issue_open,json=issueOpen,proto3" json:"issue_open,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FleetDependencyBlocker) Reset() {
 	*x = FleetDependencyBlocker{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[6]
+	mi := &file_alice_v1_fleet_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -878,7 +965,7 @@ func (x *FleetDependencyBlocker) String() string {
 func (*FleetDependencyBlocker) ProtoMessage() {}
 
 func (x *FleetDependencyBlocker) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[6]
+	mi := &file_alice_v1_fleet_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -891,7 +978,7 @@ func (x *FleetDependencyBlocker) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetDependencyBlocker.ProtoReflect.Descriptor instead.
 func (*FleetDependencyBlocker) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{6}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *FleetDependencyBlocker) GetIssue() int32 {
@@ -922,6 +1009,20 @@ func (x *FleetDependencyBlocker) GetUrl() string {
 	return ""
 }
 
+func (x *FleetDependencyBlocker) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *FleetDependencyBlocker) GetIssueOpen() *FleetIssueOpen {
+	if x != nil {
+		return x.IssueOpen
+	}
+	return nil
+}
+
 // FleetQuestion is a question an agent asked with options to choose from. All
 // text in it was written by the agent: show it as plain text.
 type FleetQuestion struct {
@@ -942,7 +1043,7 @@ type FleetQuestion struct {
 
 func (x *FleetQuestion) Reset() {
 	*x = FleetQuestion{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[7]
+	mi := &file_alice_v1_fleet_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -954,7 +1055,7 @@ func (x *FleetQuestion) String() string {
 func (*FleetQuestion) ProtoMessage() {}
 
 func (x *FleetQuestion) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[7]
+	mi := &file_alice_v1_fleet_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -967,7 +1068,7 @@ func (x *FleetQuestion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetQuestion.ProtoReflect.Descriptor instead.
 func (*FleetQuestion) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{7}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *FleetQuestion) GetId() string {
@@ -1009,7 +1110,7 @@ type FleetQuestionItem struct {
 
 func (x *FleetQuestionItem) Reset() {
 	*x = FleetQuestionItem{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[8]
+	mi := &file_alice_v1_fleet_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1021,7 +1122,7 @@ func (x *FleetQuestionItem) String() string {
 func (*FleetQuestionItem) ProtoMessage() {}
 
 func (x *FleetQuestionItem) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[8]
+	mi := &file_alice_v1_fleet_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1034,7 +1135,7 @@ func (x *FleetQuestionItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetQuestionItem.ProtoReflect.Descriptor instead.
 func (*FleetQuestionItem) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{8}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *FleetQuestionItem) GetQuestion() string {
@@ -1062,7 +1163,7 @@ type FleetQuestionOption struct {
 
 func (x *FleetQuestionOption) Reset() {
 	*x = FleetQuestionOption{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[9]
+	mi := &file_alice_v1_fleet_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1074,7 +1175,7 @@ func (x *FleetQuestionOption) String() string {
 func (*FleetQuestionOption) ProtoMessage() {}
 
 func (x *FleetQuestionOption) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[9]
+	mi := &file_alice_v1_fleet_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1087,7 +1188,7 @@ func (x *FleetQuestionOption) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetQuestionOption.ProtoReflect.Descriptor instead.
 func (*FleetQuestionOption) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{9}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *FleetQuestionOption) GetLabel() string {
@@ -1124,7 +1225,7 @@ type FleetAnswer struct {
 
 func (x *FleetAnswer) Reset() {
 	*x = FleetAnswer{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[10]
+	mi := &file_alice_v1_fleet_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1136,7 +1237,7 @@ func (x *FleetAnswer) String() string {
 func (*FleetAnswer) ProtoMessage() {}
 
 func (x *FleetAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[10]
+	mi := &file_alice_v1_fleet_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1149,7 +1250,7 @@ func (x *FleetAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetAnswer.ProtoReflect.Descriptor instead.
 func (*FleetAnswer) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{10}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *FleetAnswer) GetOption() int32 {
@@ -1182,7 +1283,7 @@ type FleetBlockedAction struct {
 
 func (x *FleetBlockedAction) Reset() {
 	*x = FleetBlockedAction{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[11]
+	mi := &file_alice_v1_fleet_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1194,7 +1295,7 @@ func (x *FleetBlockedAction) String() string {
 func (*FleetBlockedAction) ProtoMessage() {}
 
 func (x *FleetBlockedAction) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[11]
+	mi := &file_alice_v1_fleet_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1207,7 +1308,7 @@ func (x *FleetBlockedAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetBlockedAction.ProtoReflect.Descriptor instead.
 func (*FleetBlockedAction) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{11}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *FleetBlockedAction) GetAction() string {
@@ -1240,7 +1341,7 @@ type FleetTaskList struct {
 
 func (x *FleetTaskList) Reset() {
 	*x = FleetTaskList{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[12]
+	mi := &file_alice_v1_fleet_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1252,7 +1353,7 @@ func (x *FleetTaskList) String() string {
 func (*FleetTaskList) ProtoMessage() {}
 
 func (x *FleetTaskList) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[12]
+	mi := &file_alice_v1_fleet_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1265,7 +1366,7 @@ func (x *FleetTaskList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetTaskList.ProtoReflect.Descriptor instead.
 func (*FleetTaskList) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{12}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *FleetTaskList) GetTasks() []*FleetTask {
@@ -1294,7 +1395,7 @@ type FleetEvent struct {
 
 func (x *FleetEvent) Reset() {
 	*x = FleetEvent{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[13]
+	mi := &file_alice_v1_fleet_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1306,7 +1407,7 @@ func (x *FleetEvent) String() string {
 func (*FleetEvent) ProtoMessage() {}
 
 func (x *FleetEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[13]
+	mi := &file_alice_v1_fleet_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1319,7 +1420,7 @@ func (x *FleetEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetEvent.ProtoReflect.Descriptor instead.
 func (*FleetEvent) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{13}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *FleetEvent) GetId() float64 {
@@ -1376,7 +1477,7 @@ type FleetEventList struct {
 
 func (x *FleetEventList) Reset() {
 	*x = FleetEventList{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[14]
+	mi := &file_alice_v1_fleet_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1388,7 +1489,7 @@ func (x *FleetEventList) String() string {
 func (*FleetEventList) ProtoMessage() {}
 
 func (x *FleetEventList) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[14]
+	mi := &file_alice_v1_fleet_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1401,7 +1502,7 @@ func (x *FleetEventList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetEventList.ProtoReflect.Descriptor instead.
 func (*FleetEventList) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{14}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *FleetEventList) GetEvents() []*FleetEvent {
@@ -1447,7 +1548,7 @@ type FleetVerification struct {
 
 func (x *FleetVerification) Reset() {
 	*x = FleetVerification{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[15]
+	mi := &file_alice_v1_fleet_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1459,7 +1560,7 @@ func (x *FleetVerification) String() string {
 func (*FleetVerification) ProtoMessage() {}
 
 func (x *FleetVerification) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[15]
+	mi := &file_alice_v1_fleet_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1472,7 +1573,7 @@ func (x *FleetVerification) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetVerification.ProtoReflect.Descriptor instead.
 func (*FleetVerification) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{15}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *FleetVerification) GetId() float64 {
@@ -1575,7 +1676,7 @@ type FleetVerificationList struct {
 
 func (x *FleetVerificationList) Reset() {
 	*x = FleetVerificationList{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[16]
+	mi := &file_alice_v1_fleet_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1587,7 +1688,7 @@ func (x *FleetVerificationList) String() string {
 func (*FleetVerificationList) ProtoMessage() {}
 
 func (x *FleetVerificationList) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[16]
+	mi := &file_alice_v1_fleet_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1600,7 +1701,7 @@ func (x *FleetVerificationList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetVerificationList.ProtoReflect.Descriptor instead.
 func (*FleetVerificationList) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{16}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *FleetVerificationList) GetVerifications() []*FleetVerification {
@@ -1624,7 +1725,7 @@ type FleetDiff struct {
 
 func (x *FleetDiff) Reset() {
 	*x = FleetDiff{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[17]
+	mi := &file_alice_v1_fleet_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1636,7 +1737,7 @@ func (x *FleetDiff) String() string {
 func (*FleetDiff) ProtoMessage() {}
 
 func (x *FleetDiff) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[17]
+	mi := &file_alice_v1_fleet_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1649,7 +1750,7 @@ func (x *FleetDiff) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetDiff.ProtoReflect.Descriptor instead.
 func (*FleetDiff) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{17}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *FleetDiff) GetBase() string {
@@ -1698,7 +1799,7 @@ type FleetDeliveryItem struct {
 
 func (x *FleetDeliveryItem) Reset() {
 	*x = FleetDeliveryItem{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[18]
+	mi := &file_alice_v1_fleet_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1710,7 +1811,7 @@ func (x *FleetDeliveryItem) String() string {
 func (*FleetDeliveryItem) ProtoMessage() {}
 
 func (x *FleetDeliveryItem) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[18]
+	mi := &file_alice_v1_fleet_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1723,7 +1824,7 @@ func (x *FleetDeliveryItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetDeliveryItem.ProtoReflect.Descriptor instead.
 func (*FleetDeliveryItem) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{18}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *FleetDeliveryItem) GetCode() string {
@@ -1754,7 +1855,7 @@ type FleetDeliveryCheck struct {
 
 func (x *FleetDeliveryCheck) Reset() {
 	*x = FleetDeliveryCheck{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[19]
+	mi := &file_alice_v1_fleet_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1766,7 +1867,7 @@ func (x *FleetDeliveryCheck) String() string {
 func (*FleetDeliveryCheck) ProtoMessage() {}
 
 func (x *FleetDeliveryCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[19]
+	mi := &file_alice_v1_fleet_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1779,7 +1880,7 @@ func (x *FleetDeliveryCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetDeliveryCheck.ProtoReflect.Descriptor instead.
 func (*FleetDeliveryCheck) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{19}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *FleetDeliveryCheck) GetName() string {
@@ -1840,7 +1941,7 @@ type FleetDeliveryRun struct {
 
 func (x *FleetDeliveryRun) Reset() {
 	*x = FleetDeliveryRun{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[20]
+	mi := &file_alice_v1_fleet_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1852,7 +1953,7 @@ func (x *FleetDeliveryRun) String() string {
 func (*FleetDeliveryRun) ProtoMessage() {}
 
 func (x *FleetDeliveryRun) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[20]
+	mi := &file_alice_v1_fleet_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1865,7 +1966,7 @@ func (x *FleetDeliveryRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetDeliveryRun.ProtoReflect.Descriptor instead.
 func (*FleetDeliveryRun) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{20}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *FleetDeliveryRun) GetNumber() int32 {
@@ -1946,7 +2047,7 @@ type FleetDelivery struct {
 
 func (x *FleetDelivery) Reset() {
 	*x = FleetDelivery{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[21]
+	mi := &file_alice_v1_fleet_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1958,7 +2059,7 @@ func (x *FleetDelivery) String() string {
 func (*FleetDelivery) ProtoMessage() {}
 
 func (x *FleetDelivery) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[21]
+	mi := &file_alice_v1_fleet_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1971,7 +2072,7 @@ func (x *FleetDelivery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetDelivery.ProtoReflect.Descriptor instead.
 func (*FleetDelivery) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{21}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *FleetDelivery) GetTaskId() string {
@@ -2166,7 +2267,7 @@ type FleetAcceptanceCriterion struct {
 
 func (x *FleetAcceptanceCriterion) Reset() {
 	*x = FleetAcceptanceCriterion{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[22]
+	mi := &file_alice_v1_fleet_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2178,7 +2279,7 @@ func (x *FleetAcceptanceCriterion) String() string {
 func (*FleetAcceptanceCriterion) ProtoMessage() {}
 
 func (x *FleetAcceptanceCriterion) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[22]
+	mi := &file_alice_v1_fleet_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2191,7 +2292,7 @@ func (x *FleetAcceptanceCriterion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetAcceptanceCriterion.ProtoReflect.Descriptor instead.
 func (*FleetAcceptanceCriterion) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{22}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *FleetAcceptanceCriterion) GetId() string {
@@ -2221,7 +2322,7 @@ type FleetAcceptanceEvidence struct {
 
 func (x *FleetAcceptanceEvidence) Reset() {
 	*x = FleetAcceptanceEvidence{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[23]
+	mi := &file_alice_v1_fleet_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2233,7 +2334,7 @@ func (x *FleetAcceptanceEvidence) String() string {
 func (*FleetAcceptanceEvidence) ProtoMessage() {}
 
 func (x *FleetAcceptanceEvidence) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[23]
+	mi := &file_alice_v1_fleet_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2246,7 +2347,7 @@ func (x *FleetAcceptanceEvidence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetAcceptanceEvidence.ProtoReflect.Descriptor instead.
 func (*FleetAcceptanceEvidence) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{23}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *FleetAcceptanceEvidence) GetType() string {
@@ -2287,7 +2388,7 @@ type FleetAcceptanceBlocker struct {
 
 func (x *FleetAcceptanceBlocker) Reset() {
 	*x = FleetAcceptanceBlocker{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[24]
+	mi := &file_alice_v1_fleet_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2299,7 +2400,7 @@ func (x *FleetAcceptanceBlocker) String() string {
 func (*FleetAcceptanceBlocker) ProtoMessage() {}
 
 func (x *FleetAcceptanceBlocker) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[24]
+	mi := &file_alice_v1_fleet_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2312,7 +2413,7 @@ func (x *FleetAcceptanceBlocker) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetAcceptanceBlocker.ProtoReflect.Descriptor instead.
 func (*FleetAcceptanceBlocker) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{24}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *FleetAcceptanceBlocker) GetMissing() string {
@@ -2345,7 +2446,7 @@ type FleetAcceptanceHistory struct {
 
 func (x *FleetAcceptanceHistory) Reset() {
 	*x = FleetAcceptanceHistory{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[25]
+	mi := &file_alice_v1_fleet_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2357,7 +2458,7 @@ func (x *FleetAcceptanceHistory) String() string {
 func (*FleetAcceptanceHistory) ProtoMessage() {}
 
 func (x *FleetAcceptanceHistory) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[25]
+	mi := &file_alice_v1_fleet_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2370,7 +2471,7 @@ func (x *FleetAcceptanceHistory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetAcceptanceHistory.ProtoReflect.Descriptor instead.
 func (*FleetAcceptanceHistory) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{25}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *FleetAcceptanceHistory) GetAt() *timestamppb.Timestamp {
@@ -2445,7 +2546,7 @@ type FleetAcceptanceItem struct {
 
 func (x *FleetAcceptanceItem) Reset() {
 	*x = FleetAcceptanceItem{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[26]
+	mi := &file_alice_v1_fleet_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2457,7 +2558,7 @@ func (x *FleetAcceptanceItem) String() string {
 func (*FleetAcceptanceItem) ProtoMessage() {}
 
 func (x *FleetAcceptanceItem) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[26]
+	mi := &file_alice_v1_fleet_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2470,7 +2571,7 @@ func (x *FleetAcceptanceItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetAcceptanceItem.ProtoReflect.Descriptor instead.
 func (*FleetAcceptanceItem) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{26}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *FleetAcceptanceItem) GetId() string {
@@ -2568,7 +2669,7 @@ type FleetCriteriaChange struct {
 
 func (x *FleetCriteriaChange) Reset() {
 	*x = FleetCriteriaChange{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[27]
+	mi := &file_alice_v1_fleet_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2580,7 +2681,7 @@ func (x *FleetCriteriaChange) String() string {
 func (*FleetCriteriaChange) ProtoMessage() {}
 
 func (x *FleetCriteriaChange) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[27]
+	mi := &file_alice_v1_fleet_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2593,7 +2694,7 @@ func (x *FleetCriteriaChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetCriteriaChange.ProtoReflect.Descriptor instead.
 func (*FleetCriteriaChange) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{27}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *FleetCriteriaChange) GetId() string {
@@ -2630,7 +2731,7 @@ type FleetCriteriaProposal struct {
 
 func (x *FleetCriteriaProposal) Reset() {
 	*x = FleetCriteriaProposal{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[28]
+	mi := &file_alice_v1_fleet_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2642,7 +2743,7 @@ func (x *FleetCriteriaProposal) String() string {
 func (*FleetCriteriaProposal) ProtoMessage() {}
 
 func (x *FleetCriteriaProposal) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[28]
+	mi := &file_alice_v1_fleet_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2655,7 +2756,7 @@ func (x *FleetCriteriaProposal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetCriteriaProposal.ProtoReflect.Descriptor instead.
 func (*FleetCriteriaProposal) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{28}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *FleetCriteriaProposal) GetVersion() int32 {
@@ -2696,7 +2797,7 @@ type FleetRejectedReport struct {
 
 func (x *FleetRejectedReport) Reset() {
 	*x = FleetRejectedReport{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[29]
+	mi := &file_alice_v1_fleet_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2708,7 +2809,7 @@ func (x *FleetRejectedReport) String() string {
 func (*FleetRejectedReport) ProtoMessage() {}
 
 func (x *FleetRejectedReport) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[29]
+	mi := &file_alice_v1_fleet_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2721,7 +2822,7 @@ func (x *FleetRejectedReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetRejectedReport.ProtoReflect.Descriptor instead.
 func (*FleetRejectedReport) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{29}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *FleetRejectedReport) GetRun() int32 {
@@ -2763,7 +2864,7 @@ type FleetAcceptanceSummary struct {
 
 func (x *FleetAcceptanceSummary) Reset() {
 	*x = FleetAcceptanceSummary{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[30]
+	mi := &file_alice_v1_fleet_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2775,7 +2876,7 @@ func (x *FleetAcceptanceSummary) String() string {
 func (*FleetAcceptanceSummary) ProtoMessage() {}
 
 func (x *FleetAcceptanceSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[30]
+	mi := &file_alice_v1_fleet_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2788,7 +2889,7 @@ func (x *FleetAcceptanceSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetAcceptanceSummary.ProtoReflect.Descriptor instead.
 func (*FleetAcceptanceSummary) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{30}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *FleetAcceptanceSummary) GetStructured() bool {
@@ -2894,7 +2995,7 @@ type FleetAcceptanceDecisionRequest struct {
 
 func (x *FleetAcceptanceDecisionRequest) Reset() {
 	*x = FleetAcceptanceDecisionRequest{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[31]
+	mi := &file_alice_v1_fleet_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2906,7 +3007,7 @@ func (x *FleetAcceptanceDecisionRequest) String() string {
 func (*FleetAcceptanceDecisionRequest) ProtoMessage() {}
 
 func (x *FleetAcceptanceDecisionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[31]
+	mi := &file_alice_v1_fleet_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2919,7 +3020,7 @@ func (x *FleetAcceptanceDecisionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetAcceptanceDecisionRequest.ProtoReflect.Descriptor instead.
 func (*FleetAcceptanceDecisionRequest) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{31}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *FleetAcceptanceDecisionRequest) GetItemId() string {
@@ -2956,7 +3057,7 @@ type FleetAcceptanceEntryItem struct {
 
 func (x *FleetAcceptanceEntryItem) Reset() {
 	*x = FleetAcceptanceEntryItem{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[32]
+	mi := &file_alice_v1_fleet_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2968,7 +3069,7 @@ func (x *FleetAcceptanceEntryItem) String() string {
 func (*FleetAcceptanceEntryItem) ProtoMessage() {}
 
 func (x *FleetAcceptanceEntryItem) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[32]
+	mi := &file_alice_v1_fleet_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2981,7 +3082,7 @@ func (x *FleetAcceptanceEntryItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetAcceptanceEntryItem.ProtoReflect.Descriptor instead.
 func (*FleetAcceptanceEntryItem) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{32}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *FleetAcceptanceEntryItem) GetId() string {
@@ -3031,7 +3132,7 @@ type FleetAcceptanceEntryRequest struct {
 
 func (x *FleetAcceptanceEntryRequest) Reset() {
 	*x = FleetAcceptanceEntryRequest{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[33]
+	mi := &file_alice_v1_fleet_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3043,7 +3144,7 @@ func (x *FleetAcceptanceEntryRequest) String() string {
 func (*FleetAcceptanceEntryRequest) ProtoMessage() {}
 
 func (x *FleetAcceptanceEntryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[33]
+	mi := &file_alice_v1_fleet_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3056,7 +3157,7 @@ func (x *FleetAcceptanceEntryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetAcceptanceEntryRequest.ProtoReflect.Descriptor instead.
 func (*FleetAcceptanceEntryRequest) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{33}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *FleetAcceptanceEntryRequest) GetCriteria() []*FleetAcceptanceCriterion {
@@ -3083,7 +3184,7 @@ type FleetAcceptanceCriteriaRequest struct {
 
 func (x *FleetAcceptanceCriteriaRequest) Reset() {
 	*x = FleetAcceptanceCriteriaRequest{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[34]
+	mi := &file_alice_v1_fleet_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3095,7 +3196,7 @@ func (x *FleetAcceptanceCriteriaRequest) String() string {
 func (*FleetAcceptanceCriteriaRequest) ProtoMessage() {}
 
 func (x *FleetAcceptanceCriteriaRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[34]
+	mi := &file_alice_v1_fleet_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3108,7 +3209,7 @@ func (x *FleetAcceptanceCriteriaRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetAcceptanceCriteriaRequest.ProtoReflect.Descriptor instead.
 func (*FleetAcceptanceCriteriaRequest) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{34}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *FleetAcceptanceCriteriaRequest) GetAction() string {
@@ -3132,7 +3233,7 @@ type FleetCounts struct {
 
 func (x *FleetCounts) Reset() {
 	*x = FleetCounts{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[35]
+	mi := &file_alice_v1_fleet_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3144,7 +3245,7 @@ func (x *FleetCounts) String() string {
 func (*FleetCounts) ProtoMessage() {}
 
 func (x *FleetCounts) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[35]
+	mi := &file_alice_v1_fleet_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3157,7 +3258,7 @@ func (x *FleetCounts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetCounts.ProtoReflect.Descriptor instead.
 func (*FleetCounts) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{35}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *FleetCounts) GetQueued() int32 {
@@ -3213,7 +3314,7 @@ type FleetUsage struct {
 
 func (x *FleetUsage) Reset() {
 	*x = FleetUsage{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[36]
+	mi := &file_alice_v1_fleet_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3225,7 +3326,7 @@ func (x *FleetUsage) String() string {
 func (*FleetUsage) ProtoMessage() {}
 
 func (x *FleetUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[36]
+	mi := &file_alice_v1_fleet_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3238,7 +3339,7 @@ func (x *FleetUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetUsage.ProtoReflect.Descriptor instead.
 func (*FleetUsage) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{36}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *FleetUsage) GetInputTokens() float64 {
@@ -3274,7 +3375,7 @@ type FleetProjectDigest struct {
 
 func (x *FleetProjectDigest) Reset() {
 	*x = FleetProjectDigest{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[37]
+	mi := &file_alice_v1_fleet_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3286,7 +3387,7 @@ func (x *FleetProjectDigest) String() string {
 func (*FleetProjectDigest) ProtoMessage() {}
 
 func (x *FleetProjectDigest) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[37]
+	mi := &file_alice_v1_fleet_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3299,7 +3400,7 @@ func (x *FleetProjectDigest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetProjectDigest.ProtoReflect.Descriptor instead.
 func (*FleetProjectDigest) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{37}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *FleetProjectDigest) GetProjectId() string {
@@ -3347,7 +3448,7 @@ type FleetDigest struct {
 
 func (x *FleetDigest) Reset() {
 	*x = FleetDigest{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[38]
+	mi := &file_alice_v1_fleet_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3359,7 +3460,7 @@ func (x *FleetDigest) String() string {
 func (*FleetDigest) ProtoMessage() {}
 
 func (x *FleetDigest) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[38]
+	mi := &file_alice_v1_fleet_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3372,7 +3473,7 @@ func (x *FleetDigest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetDigest.ProtoReflect.Descriptor instead.
 func (*FleetDigest) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{38}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *FleetDigest) GetGeneratedAt() *timestamppb.Timestamp {
@@ -3444,7 +3545,7 @@ type FleetAuditEntry struct {
 
 func (x *FleetAuditEntry) Reset() {
 	*x = FleetAuditEntry{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[39]
+	mi := &file_alice_v1_fleet_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3456,7 +3557,7 @@ func (x *FleetAuditEntry) String() string {
 func (*FleetAuditEntry) ProtoMessage() {}
 
 func (x *FleetAuditEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[39]
+	mi := &file_alice_v1_fleet_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3469,7 +3570,7 @@ func (x *FleetAuditEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetAuditEntry.ProtoReflect.Descriptor instead.
 func (*FleetAuditEntry) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{39}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *FleetAuditEntry) GetId() float64 {
@@ -3551,7 +3652,7 @@ type FleetAuditList struct {
 
 func (x *FleetAuditList) Reset() {
 	*x = FleetAuditList{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[40]
+	mi := &file_alice_v1_fleet_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3563,7 +3664,7 @@ func (x *FleetAuditList) String() string {
 func (*FleetAuditList) ProtoMessage() {}
 
 func (x *FleetAuditList) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[40]
+	mi := &file_alice_v1_fleet_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3576,7 +3677,7 @@ func (x *FleetAuditList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetAuditList.ProtoReflect.Descriptor instead.
 func (*FleetAuditList) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{40}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *FleetAuditList) GetEntries() []*FleetAuditEntry {
@@ -3618,7 +3719,7 @@ type FleetDispatchRequest struct {
 
 func (x *FleetDispatchRequest) Reset() {
 	*x = FleetDispatchRequest{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[41]
+	mi := &file_alice_v1_fleet_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3630,7 +3731,7 @@ func (x *FleetDispatchRequest) String() string {
 func (*FleetDispatchRequest) ProtoMessage() {}
 
 func (x *FleetDispatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[41]
+	mi := &file_alice_v1_fleet_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3643,7 +3744,7 @@ func (x *FleetDispatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetDispatchRequest.ProtoReflect.Descriptor instead.
 func (*FleetDispatchRequest) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{41}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *FleetDispatchRequest) GetProjectId() string {
@@ -3738,7 +3839,7 @@ type FleetEpicRequest struct {
 
 func (x *FleetEpicRequest) Reset() {
 	*x = FleetEpicRequest{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[42]
+	mi := &file_alice_v1_fleet_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3750,7 +3851,7 @@ func (x *FleetEpicRequest) String() string {
 func (*FleetEpicRequest) ProtoMessage() {}
 
 func (x *FleetEpicRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[42]
+	mi := &file_alice_v1_fleet_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3763,7 +3864,7 @@ func (x *FleetEpicRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetEpicRequest.ProtoReflect.Descriptor instead.
 func (*FleetEpicRequest) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{42}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *FleetEpicRequest) GetProjectId() string {
@@ -3807,7 +3908,7 @@ type FleetEpicReply struct {
 
 func (x *FleetEpicReply) Reset() {
 	*x = FleetEpicReply{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[43]
+	mi := &file_alice_v1_fleet_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3819,7 +3920,7 @@ func (x *FleetEpicReply) String() string {
 func (*FleetEpicReply) ProtoMessage() {}
 
 func (x *FleetEpicReply) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[43]
+	mi := &file_alice_v1_fleet_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3832,7 +3933,7 @@ func (x *FleetEpicReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetEpicReply.ProtoReflect.Descriptor instead.
 func (*FleetEpicReply) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{43}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *FleetEpicReply) GetNumber() int32 {
@@ -3897,7 +3998,7 @@ type FleetGitHubStatus struct {
 
 func (x *FleetGitHubStatus) Reset() {
 	*x = FleetGitHubStatus{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[44]
+	mi := &file_alice_v1_fleet_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3909,7 +4010,7 @@ func (x *FleetGitHubStatus) String() string {
 func (*FleetGitHubStatus) ProtoMessage() {}
 
 func (x *FleetGitHubStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[44]
+	mi := &file_alice_v1_fleet_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3922,7 +4023,7 @@ func (x *FleetGitHubStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetGitHubStatus.ProtoReflect.Descriptor instead.
 func (*FleetGitHubStatus) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{44}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *FleetGitHubStatus) GetAvailable() bool {
@@ -3956,7 +4057,7 @@ type FleetReplyRequest struct {
 
 func (x *FleetReplyRequest) Reset() {
 	*x = FleetReplyRequest{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[45]
+	mi := &file_alice_v1_fleet_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3968,7 +4069,7 @@ func (x *FleetReplyRequest) String() string {
 func (*FleetReplyRequest) ProtoMessage() {}
 
 func (x *FleetReplyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[45]
+	mi := &file_alice_v1_fleet_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3981,7 +4082,7 @@ func (x *FleetReplyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetReplyRequest.ProtoReflect.Descriptor instead.
 func (*FleetReplyRequest) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{45}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *FleetReplyRequest) GetText() string {
@@ -4022,7 +4123,7 @@ type FleetCancelRequest struct {
 
 func (x *FleetCancelRequest) Reset() {
 	*x = FleetCancelRequest{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[46]
+	mi := &file_alice_v1_fleet_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4034,7 +4135,7 @@ func (x *FleetCancelRequest) String() string {
 func (*FleetCancelRequest) ProtoMessage() {}
 
 func (x *FleetCancelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[46]
+	mi := &file_alice_v1_fleet_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4047,7 +4148,7 @@ func (x *FleetCancelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetCancelRequest.ProtoReflect.Descriptor instead.
 func (*FleetCancelRequest) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{46}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *FleetCancelRequest) GetReason() string {
@@ -4078,13 +4179,15 @@ type FleetProjectRequest struct {
 	IssueLanguage string `protobuf:"bytes,10,opt,name=issue_language,json=issueLanguage,proto3" json:"issue_language,omitempty"`
 	// See FleetProject.skip_merge_checks. Left out, it is false.
 	SkipMergeChecks bool `protobuf:"varint,11,opt,name=skip_merge_checks,json=skipMergeChecks,proto3" json:"skip_merge_checks,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// See FleetProject.issue_auto_close. Left out, it is false.
+	IssueAutoClose bool `protobuf:"varint,12,opt,name=issue_auto_close,json=issueAutoClose,proto3" json:"issue_auto_close,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *FleetProjectRequest) Reset() {
 	*x = FleetProjectRequest{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[47]
+	mi := &file_alice_v1_fleet_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4096,7 +4199,7 @@ func (x *FleetProjectRequest) String() string {
 func (*FleetProjectRequest) ProtoMessage() {}
 
 func (x *FleetProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[47]
+	mi := &file_alice_v1_fleet_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4109,7 +4212,7 @@ func (x *FleetProjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetProjectRequest.ProtoReflect.Descriptor instead.
 func (*FleetProjectRequest) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{47}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *FleetProjectRequest) GetRepoPath() string {
@@ -4189,6 +4292,13 @@ func (x *FleetProjectRequest) GetSkipMergeChecks() bool {
 	return false
 }
 
+func (x *FleetProjectRequest) GetIssueAutoClose() bool {
+	if x != nil {
+		return x.IssueAutoClose
+	}
+	return false
+}
+
 // An open GitHub issue of a project, as offered for dispatch.
 type FleetIssue struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
@@ -4207,7 +4317,7 @@ type FleetIssue struct {
 
 func (x *FleetIssue) Reset() {
 	*x = FleetIssue{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[48]
+	mi := &file_alice_v1_fleet_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4219,7 +4329,7 @@ func (x *FleetIssue) String() string {
 func (*FleetIssue) ProtoMessage() {}
 
 func (x *FleetIssue) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[48]
+	mi := &file_alice_v1_fleet_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4232,7 +4342,7 @@ func (x *FleetIssue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetIssue.ProtoReflect.Descriptor instead.
 func (*FleetIssue) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{48}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *FleetIssue) GetNumber() int32 {
@@ -4293,7 +4403,7 @@ type FleetIssueList struct {
 
 func (x *FleetIssueList) Reset() {
 	*x = FleetIssueList{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[49]
+	mi := &file_alice_v1_fleet_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4305,7 +4415,7 @@ func (x *FleetIssueList) String() string {
 func (*FleetIssueList) ProtoMessage() {}
 
 func (x *FleetIssueList) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[49]
+	mi := &file_alice_v1_fleet_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4318,7 +4428,7 @@ func (x *FleetIssueList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetIssueList.ProtoReflect.Descriptor instead.
 func (*FleetIssueList) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{49}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *FleetIssueList) GetIssues() []*FleetIssue {
@@ -4339,7 +4449,7 @@ type FleetMilestone struct {
 
 func (x *FleetMilestone) Reset() {
 	*x = FleetMilestone{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[50]
+	mi := &file_alice_v1_fleet_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4351,7 +4461,7 @@ func (x *FleetMilestone) String() string {
 func (*FleetMilestone) ProtoMessage() {}
 
 func (x *FleetMilestone) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[50]
+	mi := &file_alice_v1_fleet_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4364,7 +4474,7 @@ func (x *FleetMilestone) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetMilestone.ProtoReflect.Descriptor instead.
 func (*FleetMilestone) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{50}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *FleetMilestone) GetNumber() int32 {
@@ -4390,7 +4500,7 @@ type FleetMilestoneList struct {
 
 func (x *FleetMilestoneList) Reset() {
 	*x = FleetMilestoneList{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[51]
+	mi := &file_alice_v1_fleet_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4402,7 +4512,7 @@ func (x *FleetMilestoneList) String() string {
 func (*FleetMilestoneList) ProtoMessage() {}
 
 func (x *FleetMilestoneList) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[51]
+	mi := &file_alice_v1_fleet_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4415,7 +4525,7 @@ func (x *FleetMilestoneList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetMilestoneList.ProtoReflect.Descriptor instead.
 func (*FleetMilestoneList) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{51}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *FleetMilestoneList) GetMilestones() []*FleetMilestone {
@@ -4445,7 +4555,7 @@ type FleetWorktree struct {
 
 func (x *FleetWorktree) Reset() {
 	*x = FleetWorktree{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[52]
+	mi := &file_alice_v1_fleet_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4457,7 +4567,7 @@ func (x *FleetWorktree) String() string {
 func (*FleetWorktree) ProtoMessage() {}
 
 func (x *FleetWorktree) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[52]
+	mi := &file_alice_v1_fleet_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4470,7 +4580,7 @@ func (x *FleetWorktree) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetWorktree.ProtoReflect.Descriptor instead.
 func (*FleetWorktree) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{52}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *FleetWorktree) GetPath() string {
@@ -4531,7 +4641,7 @@ type FleetWorktreeList struct {
 
 func (x *FleetWorktreeList) Reset() {
 	*x = FleetWorktreeList{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[53]
+	mi := &file_alice_v1_fleet_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4543,7 +4653,7 @@ func (x *FleetWorktreeList) String() string {
 func (*FleetWorktreeList) ProtoMessage() {}
 
 func (x *FleetWorktreeList) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[53]
+	mi := &file_alice_v1_fleet_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4556,7 +4666,7 @@ func (x *FleetWorktreeList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetWorktreeList.ProtoReflect.Descriptor instead.
 func (*FleetWorktreeList) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{53}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *FleetWorktreeList) GetWorktrees() []*FleetWorktree {
@@ -4583,7 +4693,7 @@ type FleetProjectCost struct {
 
 func (x *FleetProjectCost) Reset() {
 	*x = FleetProjectCost{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[54]
+	mi := &file_alice_v1_fleet_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4595,7 +4705,7 @@ func (x *FleetProjectCost) String() string {
 func (*FleetProjectCost) ProtoMessage() {}
 
 func (x *FleetProjectCost) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[54]
+	mi := &file_alice_v1_fleet_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4608,7 +4718,7 @@ func (x *FleetProjectCost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetProjectCost.ProtoReflect.Descriptor instead.
 func (*FleetProjectCost) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{54}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *FleetProjectCost) GetProjectId() string {
@@ -4673,7 +4783,7 @@ type FleetCosts struct {
 
 func (x *FleetCosts) Reset() {
 	*x = FleetCosts{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[55]
+	mi := &file_alice_v1_fleet_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4685,7 +4795,7 @@ func (x *FleetCosts) String() string {
 func (*FleetCosts) ProtoMessage() {}
 
 func (x *FleetCosts) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[55]
+	mi := &file_alice_v1_fleet_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4698,7 +4808,7 @@ func (x *FleetCosts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetCosts.ProtoReflect.Descriptor instead.
 func (*FleetCosts) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{55}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *FleetCosts) GetDayStart() *timestamppb.Timestamp {
@@ -4775,7 +4885,7 @@ type FleetError struct {
 
 func (x *FleetError) Reset() {
 	*x = FleetError{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[56]
+	mi := &file_alice_v1_fleet_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4787,7 +4897,7 @@ func (x *FleetError) String() string {
 func (*FleetError) ProtoMessage() {}
 
 func (x *FleetError) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[56]
+	mi := &file_alice_v1_fleet_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4800,7 +4910,7 @@ func (x *FleetError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetError.ProtoReflect.Descriptor instead.
 func (*FleetError) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{56}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *FleetError) GetError() string {
@@ -4848,7 +4958,7 @@ type FleetMergeHold struct {
 
 func (x *FleetMergeHold) Reset() {
 	*x = FleetMergeHold{}
-	mi := &file_alice_v1_fleet_proto_msgTypes[57]
+	mi := &file_alice_v1_fleet_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4860,7 +4970,7 @@ func (x *FleetMergeHold) String() string {
 func (*FleetMergeHold) ProtoMessage() {}
 
 func (x *FleetMergeHold) ProtoReflect() protoreflect.Message {
-	mi := &file_alice_v1_fleet_proto_msgTypes[57]
+	mi := &file_alice_v1_fleet_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4873,7 +4983,7 @@ func (x *FleetMergeHold) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetMergeHold.ProtoReflect.Descriptor instead.
 func (*FleetMergeHold) Descriptor() ([]byte, []int) {
-	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{57}
+	return file_alice_v1_fleet_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *FleetMergeHold) GetPrNumber() int32 {
@@ -4922,7 +5032,7 @@ const file_alice_v1_fleet_proto_rawDesc = "" +
 	"\tthread_id\x18\x02 \x01(\x05R\bthreadId\"^\n" +
 	"\x12FleetProjectBudget\x12\"\n" +
 	"\rtask_cost_usd\x18\x01 \x01(\x01R\vtaskCostUsd\x12$\n" +
-	"\x0edaily_cost_usd\x18\x02 \x01(\x01R\fdailyCostUsd\"\x92\x05\n" +
+	"\x0edaily_cost_usd\x18\x02 \x01(\x01R\fdailyCostUsd\"\xbc\x05\n" +
 	"\fFleetProject\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1b\n" +
@@ -4944,9 +5054,10 @@ const file_alice_v1_fleet_proto_rawDesc = "" +
 	"\x10github_available\x18\x0e \x01(\bR\x0fgithubAvailable\x12\x16\n" +
 	"\x06serial\x18\x0f \x01(\bR\x06serial\x12%\n" +
 	"\x0eissue_language\x18\x10 \x01(\tR\rissueLanguage\x12*\n" +
-	"\x11skip_merge_checks\x18\x11 \x01(\bR\x0fskipMergeChecks\"F\n" +
+	"\x11skip_merge_checks\x18\x11 \x01(\bR\x0fskipMergeChecks\x12(\n" +
+	"\x10issue_auto_close\x18\x12 \x01(\bR\x0eissueAutoClose\"F\n" +
 	"\x10FleetProjectList\x122\n" +
-	"\bprojects\x18\x01 \x03(\v2\x16.alice.v1.FleetProjectR\bprojects\"\xe5\f\n" +
+	"\bprojects\x18\x01 \x03(\v2\x16.alice.v1.FleetProjectR\bprojects\"\x9e\r\n" +
 	"\tFleetTask\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -5001,19 +5112,27 @@ const file_alice_v1_fleet_proto_rawDesc = "" +
 	"stale_days\x18( \x01(\x05R\tstaleDays\x12#\n" +
 	"\rended_outside\x18) \x01(\tR\fendedOutside\x123\n" +
 	"\bquestion\x18* \x01(\v2\x17.alice.v1.FleetQuestionR\bquestion\x12F\n" +
-	"\x0fdependency_wait\x18+ \x01(\v2\x1d.alice.v1.FleetDependencyWaitR\x0edependencyWait\"\xee\x01\n" +
+	"\x0fdependency_wait\x18+ \x01(\v2\x1d.alice.v1.FleetDependencyWaitR\x0edependencyWait\x127\n" +
+	"\n" +
+	"issue_open\x18, \x01(\v2\x18.alice.v1.FleetIssueOpenR\tissueOpen\"@\n" +
+	"\x0eFleetIssueOpen\x12\x16\n" +
+	"\x06reason\x18\x01 \x01(\tR\x06reason\x12\x16\n" +
+	"\x06detail\x18\x02 \x01(\tR\x06detail\"\xee\x01\n" +
 	"\x13FleetDependencyWait\x12\x14\n" +
 	"\x05state\x18\x01 \x01(\tR\x05state\x12<\n" +
 	"\bblockers\x18\x02 \x03(\v2 .alice.v1.FleetDependencyBlockerR\bblockers\x12\x16\n" +
 	"\x06detail\x18\x03 \x01(\tR\x06detail\x120\n" +
 	"\x05since\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x129\n" +
 	"\n" +
-	"checked_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcheckedAt\"n\n" +
+	"checked_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcheckedAt\"\xc0\x01\n" +
 	"\x16FleetDependencyBlocker\x12\x14\n" +
 	"\x05issue\x18\x01 \x01(\x05R\x05issue\x12\x14\n" +
 	"\x05state\x18\x02 \x01(\tR\x05state\x12\x16\n" +
 	"\x06detail\x18\x03 \x01(\tR\x06detail\x12\x10\n" +
-	"\x03url\x18\x04 \x01(\tR\x03url\"\x91\x01\n" +
+	"\x03url\x18\x04 \x01(\tR\x03url\x12\x17\n" +
+	"\atask_id\x18\x05 \x01(\tR\x06taskId\x127\n" +
+	"\n" +
+	"issue_open\x18\x06 \x01(\v2\x18.alice.v1.FleetIssueOpenR\tissueOpen\"\x91\x01\n" +
 	"\rFleetQuestion\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05intro\x18\x02 \x01(\tR\x05intro\x121\n" +
@@ -5293,7 +5412,7 @@ const file_alice_v1_fleet_proto_rawDesc = "" +
 	"questionId\x12/\n" +
 	"\aanswers\x18\x04 \x03(\v2\x15.alice.v1.FleetAnswerR\aanswers\",\n" +
 	"\x12FleetCancelRequest\x12\x16\n" +
-	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xa2\x03\n" +
+	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xcc\x03\n" +
 	"\x13FleetProjectRequest\x12\x1b\n" +
 	"\trepo_path\x18\x01 \x01(\tR\brepoPath\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
@@ -5307,7 +5426,8 @@ const file_alice_v1_fleet_proto_rawDesc = "" +
 	"\x06serial\x18\t \x01(\bR\x06serial\x12%\n" +
 	"\x0eissue_language\x18\n" +
 	" \x01(\tR\rissueLanguage\x12*\n" +
-	"\x11skip_merge_checks\x18\v \x01(\bR\x0fskipMergeChecks\"\xb4\x01\n" +
+	"\x11skip_merge_checks\x18\v \x01(\bR\x0fskipMergeChecks\x12(\n" +
+	"\x10issue_auto_close\x18\f \x01(\bR\x0eissueAutoClose\"\xb4\x01\n" +
 	"\n" +
 	"FleetIssue\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x05R\x06number\x12\x14\n" +
@@ -5381,143 +5501,146 @@ func file_alice_v1_fleet_proto_rawDescGZIP() []byte {
 	return file_alice_v1_fleet_proto_rawDescData
 }
 
-var file_alice_v1_fleet_proto_msgTypes = make([]protoimpl.MessageInfo, 58)
+var file_alice_v1_fleet_proto_msgTypes = make([]protoimpl.MessageInfo, 59)
 var file_alice_v1_fleet_proto_goTypes = []any{
 	(*FleetTopic)(nil),                     // 0: alice.v1.FleetTopic
 	(*FleetProjectBudget)(nil),             // 1: alice.v1.FleetProjectBudget
 	(*FleetProject)(nil),                   // 2: alice.v1.FleetProject
 	(*FleetProjectList)(nil),               // 3: alice.v1.FleetProjectList
 	(*FleetTask)(nil),                      // 4: alice.v1.FleetTask
-	(*FleetDependencyWait)(nil),            // 5: alice.v1.FleetDependencyWait
-	(*FleetDependencyBlocker)(nil),         // 6: alice.v1.FleetDependencyBlocker
-	(*FleetQuestion)(nil),                  // 7: alice.v1.FleetQuestion
-	(*FleetQuestionItem)(nil),              // 8: alice.v1.FleetQuestionItem
-	(*FleetQuestionOption)(nil),            // 9: alice.v1.FleetQuestionOption
-	(*FleetAnswer)(nil),                    // 10: alice.v1.FleetAnswer
-	(*FleetBlockedAction)(nil),             // 11: alice.v1.FleetBlockedAction
-	(*FleetTaskList)(nil),                  // 12: alice.v1.FleetTaskList
-	(*FleetEvent)(nil),                     // 13: alice.v1.FleetEvent
-	(*FleetEventList)(nil),                 // 14: alice.v1.FleetEventList
-	(*FleetVerification)(nil),              // 15: alice.v1.FleetVerification
-	(*FleetVerificationList)(nil),          // 16: alice.v1.FleetVerificationList
-	(*FleetDiff)(nil),                      // 17: alice.v1.FleetDiff
-	(*FleetDeliveryItem)(nil),              // 18: alice.v1.FleetDeliveryItem
-	(*FleetDeliveryCheck)(nil),             // 19: alice.v1.FleetDeliveryCheck
-	(*FleetDeliveryRun)(nil),               // 20: alice.v1.FleetDeliveryRun
-	(*FleetDelivery)(nil),                  // 21: alice.v1.FleetDelivery
-	(*FleetAcceptanceCriterion)(nil),       // 22: alice.v1.FleetAcceptanceCriterion
-	(*FleetAcceptanceEvidence)(nil),        // 23: alice.v1.FleetAcceptanceEvidence
-	(*FleetAcceptanceBlocker)(nil),         // 24: alice.v1.FleetAcceptanceBlocker
-	(*FleetAcceptanceHistory)(nil),         // 25: alice.v1.FleetAcceptanceHistory
-	(*FleetAcceptanceItem)(nil),            // 26: alice.v1.FleetAcceptanceItem
-	(*FleetCriteriaChange)(nil),            // 27: alice.v1.FleetCriteriaChange
-	(*FleetCriteriaProposal)(nil),          // 28: alice.v1.FleetCriteriaProposal
-	(*FleetRejectedReport)(nil),            // 29: alice.v1.FleetRejectedReport
-	(*FleetAcceptanceSummary)(nil),         // 30: alice.v1.FleetAcceptanceSummary
-	(*FleetAcceptanceDecisionRequest)(nil), // 31: alice.v1.FleetAcceptanceDecisionRequest
-	(*FleetAcceptanceEntryItem)(nil),       // 32: alice.v1.FleetAcceptanceEntryItem
-	(*FleetAcceptanceEntryRequest)(nil),    // 33: alice.v1.FleetAcceptanceEntryRequest
-	(*FleetAcceptanceCriteriaRequest)(nil), // 34: alice.v1.FleetAcceptanceCriteriaRequest
-	(*FleetCounts)(nil),                    // 35: alice.v1.FleetCounts
-	(*FleetUsage)(nil),                     // 36: alice.v1.FleetUsage
-	(*FleetProjectDigest)(nil),             // 37: alice.v1.FleetProjectDigest
-	(*FleetDigest)(nil),                    // 38: alice.v1.FleetDigest
-	(*FleetAuditEntry)(nil),                // 39: alice.v1.FleetAuditEntry
-	(*FleetAuditList)(nil),                 // 40: alice.v1.FleetAuditList
-	(*FleetDispatchRequest)(nil),           // 41: alice.v1.FleetDispatchRequest
-	(*FleetEpicRequest)(nil),               // 42: alice.v1.FleetEpicRequest
-	(*FleetEpicReply)(nil),                 // 43: alice.v1.FleetEpicReply
-	(*FleetGitHubStatus)(nil),              // 44: alice.v1.FleetGitHubStatus
-	(*FleetReplyRequest)(nil),              // 45: alice.v1.FleetReplyRequest
-	(*FleetCancelRequest)(nil),             // 46: alice.v1.FleetCancelRequest
-	(*FleetProjectRequest)(nil),            // 47: alice.v1.FleetProjectRequest
-	(*FleetIssue)(nil),                     // 48: alice.v1.FleetIssue
-	(*FleetIssueList)(nil),                 // 49: alice.v1.FleetIssueList
-	(*FleetMilestone)(nil),                 // 50: alice.v1.FleetMilestone
-	(*FleetMilestoneList)(nil),             // 51: alice.v1.FleetMilestoneList
-	(*FleetWorktree)(nil),                  // 52: alice.v1.FleetWorktree
-	(*FleetWorktreeList)(nil),              // 53: alice.v1.FleetWorktreeList
-	(*FleetProjectCost)(nil),               // 54: alice.v1.FleetProjectCost
-	(*FleetCosts)(nil),                     // 55: alice.v1.FleetCosts
-	(*FleetError)(nil),                     // 56: alice.v1.FleetError
-	(*FleetMergeHold)(nil),                 // 57: alice.v1.FleetMergeHold
-	(*timestamppb.Timestamp)(nil),          // 58: google.protobuf.Timestamp
+	(*FleetIssueOpen)(nil),                 // 5: alice.v1.FleetIssueOpen
+	(*FleetDependencyWait)(nil),            // 6: alice.v1.FleetDependencyWait
+	(*FleetDependencyBlocker)(nil),         // 7: alice.v1.FleetDependencyBlocker
+	(*FleetQuestion)(nil),                  // 8: alice.v1.FleetQuestion
+	(*FleetQuestionItem)(nil),              // 9: alice.v1.FleetQuestionItem
+	(*FleetQuestionOption)(nil),            // 10: alice.v1.FleetQuestionOption
+	(*FleetAnswer)(nil),                    // 11: alice.v1.FleetAnswer
+	(*FleetBlockedAction)(nil),             // 12: alice.v1.FleetBlockedAction
+	(*FleetTaskList)(nil),                  // 13: alice.v1.FleetTaskList
+	(*FleetEvent)(nil),                     // 14: alice.v1.FleetEvent
+	(*FleetEventList)(nil),                 // 15: alice.v1.FleetEventList
+	(*FleetVerification)(nil),              // 16: alice.v1.FleetVerification
+	(*FleetVerificationList)(nil),          // 17: alice.v1.FleetVerificationList
+	(*FleetDiff)(nil),                      // 18: alice.v1.FleetDiff
+	(*FleetDeliveryItem)(nil),              // 19: alice.v1.FleetDeliveryItem
+	(*FleetDeliveryCheck)(nil),             // 20: alice.v1.FleetDeliveryCheck
+	(*FleetDeliveryRun)(nil),               // 21: alice.v1.FleetDeliveryRun
+	(*FleetDelivery)(nil),                  // 22: alice.v1.FleetDelivery
+	(*FleetAcceptanceCriterion)(nil),       // 23: alice.v1.FleetAcceptanceCriterion
+	(*FleetAcceptanceEvidence)(nil),        // 24: alice.v1.FleetAcceptanceEvidence
+	(*FleetAcceptanceBlocker)(nil),         // 25: alice.v1.FleetAcceptanceBlocker
+	(*FleetAcceptanceHistory)(nil),         // 26: alice.v1.FleetAcceptanceHistory
+	(*FleetAcceptanceItem)(nil),            // 27: alice.v1.FleetAcceptanceItem
+	(*FleetCriteriaChange)(nil),            // 28: alice.v1.FleetCriteriaChange
+	(*FleetCriteriaProposal)(nil),          // 29: alice.v1.FleetCriteriaProposal
+	(*FleetRejectedReport)(nil),            // 30: alice.v1.FleetRejectedReport
+	(*FleetAcceptanceSummary)(nil),         // 31: alice.v1.FleetAcceptanceSummary
+	(*FleetAcceptanceDecisionRequest)(nil), // 32: alice.v1.FleetAcceptanceDecisionRequest
+	(*FleetAcceptanceEntryItem)(nil),       // 33: alice.v1.FleetAcceptanceEntryItem
+	(*FleetAcceptanceEntryRequest)(nil),    // 34: alice.v1.FleetAcceptanceEntryRequest
+	(*FleetAcceptanceCriteriaRequest)(nil), // 35: alice.v1.FleetAcceptanceCriteriaRequest
+	(*FleetCounts)(nil),                    // 36: alice.v1.FleetCounts
+	(*FleetUsage)(nil),                     // 37: alice.v1.FleetUsage
+	(*FleetProjectDigest)(nil),             // 38: alice.v1.FleetProjectDigest
+	(*FleetDigest)(nil),                    // 39: alice.v1.FleetDigest
+	(*FleetAuditEntry)(nil),                // 40: alice.v1.FleetAuditEntry
+	(*FleetAuditList)(nil),                 // 41: alice.v1.FleetAuditList
+	(*FleetDispatchRequest)(nil),           // 42: alice.v1.FleetDispatchRequest
+	(*FleetEpicRequest)(nil),               // 43: alice.v1.FleetEpicRequest
+	(*FleetEpicReply)(nil),                 // 44: alice.v1.FleetEpicReply
+	(*FleetGitHubStatus)(nil),              // 45: alice.v1.FleetGitHubStatus
+	(*FleetReplyRequest)(nil),              // 46: alice.v1.FleetReplyRequest
+	(*FleetCancelRequest)(nil),             // 47: alice.v1.FleetCancelRequest
+	(*FleetProjectRequest)(nil),            // 48: alice.v1.FleetProjectRequest
+	(*FleetIssue)(nil),                     // 49: alice.v1.FleetIssue
+	(*FleetIssueList)(nil),                 // 50: alice.v1.FleetIssueList
+	(*FleetMilestone)(nil),                 // 51: alice.v1.FleetMilestone
+	(*FleetMilestoneList)(nil),             // 52: alice.v1.FleetMilestoneList
+	(*FleetWorktree)(nil),                  // 53: alice.v1.FleetWorktree
+	(*FleetWorktreeList)(nil),              // 54: alice.v1.FleetWorktreeList
+	(*FleetProjectCost)(nil),               // 55: alice.v1.FleetProjectCost
+	(*FleetCosts)(nil),                     // 56: alice.v1.FleetCosts
+	(*FleetError)(nil),                     // 57: alice.v1.FleetError
+	(*FleetMergeHold)(nil),                 // 58: alice.v1.FleetMergeHold
+	(*timestamppb.Timestamp)(nil),          // 59: google.protobuf.Timestamp
 }
 var file_alice_v1_fleet_proto_depIdxs = []int32{
 	1,  // 0: alice.v1.FleetProject.budget:type_name -> alice.v1.FleetProjectBudget
 	0,  // 1: alice.v1.FleetProject.topics:type_name -> alice.v1.FleetTopic
-	58, // 2: alice.v1.FleetProject.created_at:type_name -> google.protobuf.Timestamp
-	58, // 3: alice.v1.FleetProject.updated_at:type_name -> google.protobuf.Timestamp
+	59, // 2: alice.v1.FleetProject.created_at:type_name -> google.protobuf.Timestamp
+	59, // 3: alice.v1.FleetProject.updated_at:type_name -> google.protobuf.Timestamp
 	2,  // 4: alice.v1.FleetProjectList.projects:type_name -> alice.v1.FleetProject
-	58, // 5: alice.v1.FleetTask.created_at:type_name -> google.protobuf.Timestamp
-	58, // 6: alice.v1.FleetTask.updated_at:type_name -> google.protobuf.Timestamp
-	58, // 7: alice.v1.FleetTask.started_at:type_name -> google.protobuf.Timestamp
-	58, // 8: alice.v1.FleetTask.finished_at:type_name -> google.protobuf.Timestamp
-	58, // 9: alice.v1.FleetTask.last_activity_at:type_name -> google.protobuf.Timestamp
-	11, // 10: alice.v1.FleetTask.blocked_actions:type_name -> alice.v1.FleetBlockedAction
-	7,  // 11: alice.v1.FleetTask.question:type_name -> alice.v1.FleetQuestion
-	5,  // 12: alice.v1.FleetTask.dependency_wait:type_name -> alice.v1.FleetDependencyWait
-	6,  // 13: alice.v1.FleetDependencyWait.blockers:type_name -> alice.v1.FleetDependencyBlocker
-	58, // 14: alice.v1.FleetDependencyWait.since:type_name -> google.protobuf.Timestamp
-	58, // 15: alice.v1.FleetDependencyWait.checked_at:type_name -> google.protobuf.Timestamp
-	8,  // 16: alice.v1.FleetQuestion.items:type_name -> alice.v1.FleetQuestionItem
-	9,  // 17: alice.v1.FleetQuestionItem.options:type_name -> alice.v1.FleetQuestionOption
-	4,  // 18: alice.v1.FleetTaskList.tasks:type_name -> alice.v1.FleetTask
-	58, // 19: alice.v1.FleetEvent.created_at:type_name -> google.protobuf.Timestamp
-	13, // 20: alice.v1.FleetEventList.events:type_name -> alice.v1.FleetEvent
-	58, // 21: alice.v1.FleetVerification.created_at:type_name -> google.protobuf.Timestamp
-	15, // 22: alice.v1.FleetVerificationList.verifications:type_name -> alice.v1.FleetVerification
-	58, // 23: alice.v1.FleetDeliveryRun.started_at:type_name -> google.protobuf.Timestamp
-	19, // 24: alice.v1.FleetDelivery.checks:type_name -> alice.v1.FleetDeliveryCheck
-	20, // 25: alice.v1.FleetDelivery.runs:type_name -> alice.v1.FleetDeliveryRun
-	18, // 26: alice.v1.FleetDelivery.completed:type_name -> alice.v1.FleetDeliveryItem
-	18, // 27: alice.v1.FleetDelivery.pending:type_name -> alice.v1.FleetDeliveryItem
-	18, // 28: alice.v1.FleetDelivery.limits:type_name -> alice.v1.FleetDeliveryItem
-	26, // 29: alice.v1.FleetDelivery.acceptance_items:type_name -> alice.v1.FleetAcceptanceItem
-	30, // 30: alice.v1.FleetDelivery.acceptance:type_name -> alice.v1.FleetAcceptanceSummary
-	58, // 31: alice.v1.FleetAcceptanceHistory.at:type_name -> google.protobuf.Timestamp
-	23, // 32: alice.v1.FleetAcceptanceItem.evidence:type_name -> alice.v1.FleetAcceptanceEvidence
-	24, // 33: alice.v1.FleetAcceptanceItem.blocker:type_name -> alice.v1.FleetAcceptanceBlocker
-	25, // 34: alice.v1.FleetAcceptanceItem.history:type_name -> alice.v1.FleetAcceptanceHistory
-	22, // 35: alice.v1.FleetCriteriaProposal.added:type_name -> alice.v1.FleetAcceptanceCriterion
-	22, // 36: alice.v1.FleetCriteriaProposal.removed:type_name -> alice.v1.FleetAcceptanceCriterion
-	27, // 37: alice.v1.FleetCriteriaProposal.changed:type_name -> alice.v1.FleetCriteriaChange
-	28, // 38: alice.v1.FleetAcceptanceSummary.proposal:type_name -> alice.v1.FleetCriteriaProposal
-	29, // 39: alice.v1.FleetAcceptanceSummary.rejected_reports:type_name -> alice.v1.FleetRejectedReport
-	23, // 40: alice.v1.FleetAcceptanceEntryItem.evidence:type_name -> alice.v1.FleetAcceptanceEvidence
-	24, // 41: alice.v1.FleetAcceptanceEntryItem.blocker:type_name -> alice.v1.FleetAcceptanceBlocker
-	22, // 42: alice.v1.FleetAcceptanceEntryRequest.criteria:type_name -> alice.v1.FleetAcceptanceCriterion
-	32, // 43: alice.v1.FleetAcceptanceEntryRequest.items:type_name -> alice.v1.FleetAcceptanceEntryItem
-	35, // 44: alice.v1.FleetProjectDigest.counts:type_name -> alice.v1.FleetCounts
-	36, // 45: alice.v1.FleetProjectDigest.today:type_name -> alice.v1.FleetUsage
-	58, // 46: alice.v1.FleetDigest.generated_at:type_name -> google.protobuf.Timestamp
-	58, // 47: alice.v1.FleetDigest.day_start:type_name -> google.protobuf.Timestamp
-	37, // 48: alice.v1.FleetDigest.projects:type_name -> alice.v1.FleetProjectDigest
-	35, // 49: alice.v1.FleetDigest.totals:type_name -> alice.v1.FleetCounts
-	36, // 50: alice.v1.FleetDigest.today:type_name -> alice.v1.FleetUsage
-	58, // 51: alice.v1.FleetAuditEntry.created_at:type_name -> google.protobuf.Timestamp
-	39, // 52: alice.v1.FleetAuditList.entries:type_name -> alice.v1.FleetAuditEntry
-	10, // 53: alice.v1.FleetReplyRequest.answers:type_name -> alice.v1.FleetAnswer
-	1,  // 54: alice.v1.FleetProjectRequest.budget:type_name -> alice.v1.FleetProjectBudget
-	48, // 55: alice.v1.FleetIssueList.issues:type_name -> alice.v1.FleetIssue
-	50, // 56: alice.v1.FleetMilestoneList.milestones:type_name -> alice.v1.FleetMilestone
-	52, // 57: alice.v1.FleetWorktreeList.worktrees:type_name -> alice.v1.FleetWorktree
-	36, // 58: alice.v1.FleetProjectCost.today:type_name -> alice.v1.FleetUsage
-	36, // 59: alice.v1.FleetProjectCost.period:type_name -> alice.v1.FleetUsage
-	58, // 60: alice.v1.FleetCosts.day_start:type_name -> google.protobuf.Timestamp
-	58, // 61: alice.v1.FleetCosts.period_start:type_name -> google.protobuf.Timestamp
-	36, // 62: alice.v1.FleetCosts.today:type_name -> alice.v1.FleetUsage
-	36, // 63: alice.v1.FleetCosts.period:type_name -> alice.v1.FleetUsage
-	54, // 64: alice.v1.FleetCosts.projects:type_name -> alice.v1.FleetProjectCost
-	4,  // 65: alice.v1.FleetCosts.tasks:type_name -> alice.v1.FleetTask
-	4,  // 66: alice.v1.FleetCosts.overruns:type_name -> alice.v1.FleetTask
-	11, // 67: alice.v1.FleetError.blocked:type_name -> alice.v1.FleetBlockedAction
-	57, // 68: alice.v1.FleetError.merge_hold:type_name -> alice.v1.FleetMergeHold
-	69, // [69:69] is the sub-list for method output_type
-	69, // [69:69] is the sub-list for method input_type
-	69, // [69:69] is the sub-list for extension type_name
-	69, // [69:69] is the sub-list for extension extendee
-	0,  // [0:69] is the sub-list for field type_name
+	59, // 5: alice.v1.FleetTask.created_at:type_name -> google.protobuf.Timestamp
+	59, // 6: alice.v1.FleetTask.updated_at:type_name -> google.protobuf.Timestamp
+	59, // 7: alice.v1.FleetTask.started_at:type_name -> google.protobuf.Timestamp
+	59, // 8: alice.v1.FleetTask.finished_at:type_name -> google.protobuf.Timestamp
+	59, // 9: alice.v1.FleetTask.last_activity_at:type_name -> google.protobuf.Timestamp
+	12, // 10: alice.v1.FleetTask.blocked_actions:type_name -> alice.v1.FleetBlockedAction
+	8,  // 11: alice.v1.FleetTask.question:type_name -> alice.v1.FleetQuestion
+	6,  // 12: alice.v1.FleetTask.dependency_wait:type_name -> alice.v1.FleetDependencyWait
+	5,  // 13: alice.v1.FleetTask.issue_open:type_name -> alice.v1.FleetIssueOpen
+	7,  // 14: alice.v1.FleetDependencyWait.blockers:type_name -> alice.v1.FleetDependencyBlocker
+	59, // 15: alice.v1.FleetDependencyWait.since:type_name -> google.protobuf.Timestamp
+	59, // 16: alice.v1.FleetDependencyWait.checked_at:type_name -> google.protobuf.Timestamp
+	5,  // 17: alice.v1.FleetDependencyBlocker.issue_open:type_name -> alice.v1.FleetIssueOpen
+	9,  // 18: alice.v1.FleetQuestion.items:type_name -> alice.v1.FleetQuestionItem
+	10, // 19: alice.v1.FleetQuestionItem.options:type_name -> alice.v1.FleetQuestionOption
+	4,  // 20: alice.v1.FleetTaskList.tasks:type_name -> alice.v1.FleetTask
+	59, // 21: alice.v1.FleetEvent.created_at:type_name -> google.protobuf.Timestamp
+	14, // 22: alice.v1.FleetEventList.events:type_name -> alice.v1.FleetEvent
+	59, // 23: alice.v1.FleetVerification.created_at:type_name -> google.protobuf.Timestamp
+	16, // 24: alice.v1.FleetVerificationList.verifications:type_name -> alice.v1.FleetVerification
+	59, // 25: alice.v1.FleetDeliveryRun.started_at:type_name -> google.protobuf.Timestamp
+	20, // 26: alice.v1.FleetDelivery.checks:type_name -> alice.v1.FleetDeliveryCheck
+	21, // 27: alice.v1.FleetDelivery.runs:type_name -> alice.v1.FleetDeliveryRun
+	19, // 28: alice.v1.FleetDelivery.completed:type_name -> alice.v1.FleetDeliveryItem
+	19, // 29: alice.v1.FleetDelivery.pending:type_name -> alice.v1.FleetDeliveryItem
+	19, // 30: alice.v1.FleetDelivery.limits:type_name -> alice.v1.FleetDeliveryItem
+	27, // 31: alice.v1.FleetDelivery.acceptance_items:type_name -> alice.v1.FleetAcceptanceItem
+	31, // 32: alice.v1.FleetDelivery.acceptance:type_name -> alice.v1.FleetAcceptanceSummary
+	59, // 33: alice.v1.FleetAcceptanceHistory.at:type_name -> google.protobuf.Timestamp
+	24, // 34: alice.v1.FleetAcceptanceItem.evidence:type_name -> alice.v1.FleetAcceptanceEvidence
+	25, // 35: alice.v1.FleetAcceptanceItem.blocker:type_name -> alice.v1.FleetAcceptanceBlocker
+	26, // 36: alice.v1.FleetAcceptanceItem.history:type_name -> alice.v1.FleetAcceptanceHistory
+	23, // 37: alice.v1.FleetCriteriaProposal.added:type_name -> alice.v1.FleetAcceptanceCriterion
+	23, // 38: alice.v1.FleetCriteriaProposal.removed:type_name -> alice.v1.FleetAcceptanceCriterion
+	28, // 39: alice.v1.FleetCriteriaProposal.changed:type_name -> alice.v1.FleetCriteriaChange
+	29, // 40: alice.v1.FleetAcceptanceSummary.proposal:type_name -> alice.v1.FleetCriteriaProposal
+	30, // 41: alice.v1.FleetAcceptanceSummary.rejected_reports:type_name -> alice.v1.FleetRejectedReport
+	24, // 42: alice.v1.FleetAcceptanceEntryItem.evidence:type_name -> alice.v1.FleetAcceptanceEvidence
+	25, // 43: alice.v1.FleetAcceptanceEntryItem.blocker:type_name -> alice.v1.FleetAcceptanceBlocker
+	23, // 44: alice.v1.FleetAcceptanceEntryRequest.criteria:type_name -> alice.v1.FleetAcceptanceCriterion
+	33, // 45: alice.v1.FleetAcceptanceEntryRequest.items:type_name -> alice.v1.FleetAcceptanceEntryItem
+	36, // 46: alice.v1.FleetProjectDigest.counts:type_name -> alice.v1.FleetCounts
+	37, // 47: alice.v1.FleetProjectDigest.today:type_name -> alice.v1.FleetUsage
+	59, // 48: alice.v1.FleetDigest.generated_at:type_name -> google.protobuf.Timestamp
+	59, // 49: alice.v1.FleetDigest.day_start:type_name -> google.protobuf.Timestamp
+	38, // 50: alice.v1.FleetDigest.projects:type_name -> alice.v1.FleetProjectDigest
+	36, // 51: alice.v1.FleetDigest.totals:type_name -> alice.v1.FleetCounts
+	37, // 52: alice.v1.FleetDigest.today:type_name -> alice.v1.FleetUsage
+	59, // 53: alice.v1.FleetAuditEntry.created_at:type_name -> google.protobuf.Timestamp
+	40, // 54: alice.v1.FleetAuditList.entries:type_name -> alice.v1.FleetAuditEntry
+	11, // 55: alice.v1.FleetReplyRequest.answers:type_name -> alice.v1.FleetAnswer
+	1,  // 56: alice.v1.FleetProjectRequest.budget:type_name -> alice.v1.FleetProjectBudget
+	49, // 57: alice.v1.FleetIssueList.issues:type_name -> alice.v1.FleetIssue
+	51, // 58: alice.v1.FleetMilestoneList.milestones:type_name -> alice.v1.FleetMilestone
+	53, // 59: alice.v1.FleetWorktreeList.worktrees:type_name -> alice.v1.FleetWorktree
+	37, // 60: alice.v1.FleetProjectCost.today:type_name -> alice.v1.FleetUsage
+	37, // 61: alice.v1.FleetProjectCost.period:type_name -> alice.v1.FleetUsage
+	59, // 62: alice.v1.FleetCosts.day_start:type_name -> google.protobuf.Timestamp
+	59, // 63: alice.v1.FleetCosts.period_start:type_name -> google.protobuf.Timestamp
+	37, // 64: alice.v1.FleetCosts.today:type_name -> alice.v1.FleetUsage
+	37, // 65: alice.v1.FleetCosts.period:type_name -> alice.v1.FleetUsage
+	55, // 66: alice.v1.FleetCosts.projects:type_name -> alice.v1.FleetProjectCost
+	4,  // 67: alice.v1.FleetCosts.tasks:type_name -> alice.v1.FleetTask
+	4,  // 68: alice.v1.FleetCosts.overruns:type_name -> alice.v1.FleetTask
+	12, // 69: alice.v1.FleetError.blocked:type_name -> alice.v1.FleetBlockedAction
+	58, // 70: alice.v1.FleetError.merge_hold:type_name -> alice.v1.FleetMergeHold
+	71, // [71:71] is the sub-list for method output_type
+	71, // [71:71] is the sub-list for method input_type
+	71, // [71:71] is the sub-list for extension type_name
+	71, // [71:71] is the sub-list for extension extendee
+	0,  // [0:71] is the sub-list for field type_name
 }
 
 func init() { file_alice_v1_fleet_proto_init() }
@@ -5531,7 +5654,7 @@ func file_alice_v1_fleet_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_alice_v1_fleet_proto_rawDesc), len(file_alice_v1_fleet_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   58,
+			NumMessages:   59,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

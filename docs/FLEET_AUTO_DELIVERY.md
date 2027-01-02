@@ -48,7 +48,7 @@ PUT /api/fleet/projects/{id}/auto-delivery
 | `auto_delivery_branch` | 必填，明確選用的目標分支。必須存在，且必須等於任務（及批次）的目標分支 |
 | `auto_delivery_required_checks` | 以逗號分隔的必要 CI 名稱。留空則使用 GitHub 標記為 required 的檢查；兩者都沒有時視為「無法判定」，不會合併 |
 | `auto_delivery_blocked_paths` | 額外的禁止路徑樣式 |
-| `issue_auto_close` | 既有設定（#213）。`true` 才會在合併後關閉 issue |
+| `issue_auto_close` | 專案設定頁的「合併後自動關閉 issue」（#213、#317）。`true` 才會在合併後關閉 issue |
 | `ai_review` | #304 的設定（見 [FLEET_REVIEW.md](FLEET_REVIEW.md)）。必須是 `on`：有變更的任務只有在獨立審查通過該版本後才會開 PR 或合併 |
 
 既有政策保持不變：`local-only` 專案一律維持人工快轉合併；`direct-pr`、`no-mistakes` 的信任模式照舊在待審時開 PR，自動交付只沿用、核對這個 PR。只有任務沒有 PR 紀錄時，自動交付才會在通過所有檢查與再次核對後自己開 PR，開之前一定先查詢是否已有相同分支的 PR。

@@ -10,6 +10,7 @@ import TimelineEntry from "@/components/TimelineEntry";
 import ToolCallGantt from "@/components/ToolCallGantt";
 import FleetDecisionContext from "@/components/fleet/FleetDecisionContext";
 import FleetDependencyWait from "@/components/fleet/FleetDependencyWait";
+import FleetIssueOpen from "@/components/fleet/FleetIssueOpen";
 import FleetToolsPanel from "@/components/fleet/FleetToolsPanel";
 import FleetDeliverySummary from "@/components/fleet/FleetDeliverySummary";
 import FleetAutoDeliveryPanel from "@/components/fleet/FleetAutoDeliveryPanel";
@@ -238,6 +239,7 @@ export default function FleetTaskPage() {
           </p>
         )}
         {task.dependency_wait && <FleetDependencyWait wait={task.dependency_wait} />}
+        <FleetIssueOpen key={`issue-${id}`} taskId={id} issue={task.issue_number} open={task.issue_open} />
         {task.status_reason && !needsDecision && !task.dependency_wait && <p className="text-sm text-gray-400 break-words">{task.status_reason}</p>}
         {task.waiting_on_task && (
           <p className="text-sm text-warning break-words" data-testid="serial-wait">

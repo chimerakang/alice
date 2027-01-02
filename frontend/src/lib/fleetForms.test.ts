@@ -67,6 +67,8 @@ describe("project form", () => {
     const skipping = projectDraft({ ...project, skip_merge_checks: true } as FleetProject);
     expect(skipping.skip_merge_checks).toBe(true);
     expect(projectRequest(skipping).req?.skip_merge_checks).toBe(true);
+    expect(projectRequest(projectDraft(project)).req?.issue_auto_close).toBe(false);
+    expect(projectRequest(projectDraft({ ...project, issue_auto_close: true } as FleetProject)).req?.issue_auto_close).toBe(true);
   });
 
   it("is not serial unless the project says so, and sends what the form holds", () => {

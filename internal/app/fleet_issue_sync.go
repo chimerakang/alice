@@ -120,6 +120,11 @@ type FleetIssueSync struct {
 	// remoteChecked is when each local-only task was last compared with its
 	// remote. Losing it on a restart only costs one early check.
 	remoteChecked map[string]time.Time
+	// issueChecked is when each task was last synced, and refresh holds the
+	// tasks whose issue was since closed through another task. Losing them
+	// on a restart only costs one early check.
+	issueChecked map[string]time.Time
+	refresh      map[string]bool
 }
 
 // issueLocalizer returns a comment text by key, in one language.
@@ -190,6 +195,11 @@ type IssueSyncResult struct {
 	inconclusive bool
 	status       fleet.Status
 	commit       string
+	issueState   string
+	// What keeps the issue open besides the missing go-ahead, if anything
+	// does; otherwise that the go-ahead is missing.
+	keptCode, keptDetail string
+	unauthorized         bool
 }
 
 // Stages of a task as its issue is told about them.
@@ -286,6 +296,18 @@ type issueSyncRecord struct {
 	// Commit is the task's commit, for one landed on a local branch. It is
 	// kept so the task can still be checked once its branch is gone.
 	Commit string `json:"commit,omitempty"`
+	// Issue is the issue's state after the sync, or empty when it could not
+	// be read. Results from before #317 never have it.
+	Issue string `json:"issue,omitempty"`
+	// KeptCode and KeptDetail say why an open issue was not closed: see
+	// closeDecision.Code.
+	KeptCode   string `json:"kept_code,omitempty"`
+	KeptDetail string `json:"kept_detail,omitempty"`
+	// Unauthorized is true when the change had landed but neither the project
+	// nor an operator had allowed closing.
+	Unauthorized bool `json:"unauthorized,omitempty"`
+	// Inconclusive is true when GitHub could not be read.
+	Inconclusive bool `json:"inconclusive,omitempty"`
 }
 
 // closeAuthorizationPending reports whether an operator's go-ahead is still
@@ -305,16 +327,9 @@ func (s *FleetIssueSync) settled(ctx context.Context, task fleet.Task) bool {
 	if s.closeAuthorizationPending(ctx, task.ID) {
 		return false
 	}
-	res, ok, err := s.Store.LastEvent(ctx, task.ID, fleetEventIssueSyncResult)
-	if err != nil || !ok {
-		return false
-	}
 	// A later error means the last attempt failed.
-	if bad, ok, _ := s.Store.LastEvent(ctx, task.ID, fleetEventIssueSyncError); ok && bad.ID > res.ID {
-		return false
-	}
-	var rec issueSyncRecord
-	if json.Unmarshal(res.Payload, &rec) != nil {
+	rec, id, ok := s.lastRecord(ctx, task.ID)
+	if !ok || s.errorAfter(ctx, task.ID, id) {
 		return false
 	}
 	return rec.Settled && rec.Status == string(task.Status)
@@ -350,6 +365,11 @@ func (s *FleetIssueSync) Sync(ctx context.Context, taskID string, opts IssueSync
 	if err != nil {
 		return nil, err
 	}
+	if s.issueChecked == nil {
+		s.issueChecked, s.refresh = map[string]time.Time{}, map[string]bool{}
+	}
+	s.issueChecked[task.ID] = time.Now()
+	delete(s.refresh, task.ID)
 	if opts.AuthorizeClose {
 		if _, err := s.Store.AppendEvent(ctx, task.ID, fleetEventIssueCloseAuthorized, map[string]any{"issue": task.Source.IssueNumber}); err != nil {
 			return nil, err
@@ -376,7 +396,8 @@ func (s *FleetIssueSync) Sync(ctx context.Context, taskID string, opts IssueSync
 		// Recording a result would use up the go-ahead.
 		return res, nil
 	}
-	payload := issueSyncRecord{Stage: res.Stage, Hash: res.CommentHash, Settled: res.Settled, Status: string(res.status), Commit: res.commit}
+	payload := issueSyncRecord{Stage: res.Stage, Hash: res.CommentHash, Settled: res.Settled, Status: string(res.status), Commit: res.commit,
+		Issue: res.issueState, KeptCode: res.keptCode, KeptDetail: res.keptDetail, Unauthorized: res.unauthorized, Inconclusive: res.inconclusive}
 	// Record a result only when something changed: a quiet re-check must
 	// not grow the task's history.
 	if last, ok, _ := s.Store.LastEvent(ctx, task.ID, fleetEventIssueSyncResult); !ok || pending || !sameSyncRecord(last.Payload, payload) || s.errorAfter(ctx, task.ID, last.ID) {
@@ -489,9 +510,26 @@ type siblingState struct {
 type closeDecision struct {
 	Close  bool
 	Reason string // why it stays open; empty when closing or already closed
+	// Code names Reason for clients, which have their own texts
+	// (fleet.issue_open.reason_*), and Detail is the value it needs: a
+	// count, a task ID or a list of items.
+	Code, Detail string
 	// AlreadyClosed is true when there is nothing left to do.
 	AlreadyClosed bool
 }
+
+// issueKeptNotAuthorized is the code of an issue that nobody has allowed the
+// fleet to close.
+const issueKeptNotAuthorized = "not_authorized"
+
+// keepOpen is the decision to leave the issue open. code is also the end of
+// the reason's message key, and pairs fill that message in.
+func (in issueSyncInput) keepOpen(code, detail string, pairs ...string) closeDecision {
+	return closeDecision{Reason: in.t("fleet_issue_keep_"+code, pairs...), Code: code, Detail: detail}
+}
+
+// keptCode names the gate's refusal among the reasons an issue stays open.
+func (g acceptGate) keptCode() string { return "acceptance_" + g.Code }
 
 // decideClose applies the rules for closing an issue. Every one must hold:
 // the change is merged on the remote, the project or operator allows closing,
@@ -505,40 +543,40 @@ func decideClose(in issueSyncInput) closeDecision {
 	case issueStageMerged, issueStagePushed, issueStageEvidenceComplete:
 	case issueStageLocalMerged:
 		if in.RemoteError != nil {
-			return closeDecision{Reason: in.t("fleet_issue_keep_remote_unread")}
+			return in.keepOpen("remote_unread", "")
 		}
-		return closeDecision{Reason: in.t("fleet_issue_keep_local_only")}
+		return in.keepOpen("local_only", "")
 	case issueStageUnconfirmed:
-		return closeDecision{Reason: in.t("fleet_issue_keep_unconfirmed")}
+		return in.keepOpen("unconfirmed", "")
 	case issueStagePRClosed:
-		return closeDecision{Reason: in.t("fleet_issue_keep_pr_closed")}
+		return in.keepOpen("pr_closed", "")
 	case issueStageReport:
-		return closeDecision{Reason: in.t("fleet_issue_keep_report")}
+		return in.keepOpen("report", "")
 	default:
-		return closeDecision{Reason: in.t("fleet_issue_keep_not_merged")}
+		return in.keepOpen("not_merged", "")
 	}
 	if !in.Authorized {
-		return closeDecision{Reason: in.t("fleet_issue_keep_not_authorized", "binding", FleetProjectBindingIssueAutoClose)}
+		return in.keepOpen(issueKeptNotAuthorized, "", "binding", FleetProjectBindingIssueAutoClose)
 	}
 	if in.Acceptance != nil && !in.Acceptance.OK {
-		return closeDecision{Reason: in.Acceptance.Message}
+		return closeDecision{Reason: in.Acceptance.Message, Code: in.Acceptance.keptCode(), Detail: strings.Join(in.Acceptance.Open, ", ")}
 	}
 	if in.Stage == issueStageEvidenceComplete {
 		if in.Acceptance == nil {
-			return closeDecision{Reason: in.t("fleet_issue_keep_no_item_record")}
+			return in.keepOpen("no_item_record", "")
 		}
 	} else {
 		if len(in.Checks) == 0 {
-			return closeDecision{Reason: in.t("fleet_issue_keep_no_checks")}
+			return in.keepOpen("no_checks", "")
 		}
 		for _, c := range in.Checks {
 			if !c.Passed {
-				return closeDecision{Reason: in.t("fleet_issue_keep_checks_failed")}
+				return in.keepOpen("checks_failed", "")
 			}
 		}
 	}
 	if in.Issue == nil {
-		return closeDecision{Reason: in.t("fleet_issue_keep_issue_unreadable")}
+		return in.keepOpen("issue_unreadable", "")
 	}
 	if in.Acceptance == nil {
 		acceptance, open := 0, []string{}
@@ -552,15 +590,15 @@ func decideClose(in issueSyncInput) closeDecision {
 			}
 		}
 		if acceptance == 0 {
-			return closeDecision{Reason: in.t("fleet_issue_keep_no_criteria")}
+			return in.keepOpen("no_criteria", "")
 		}
 		if len(open) > 0 {
-			return closeDecision{Reason: in.t("fleet_issue_keep_items_open", "count", strconv.Itoa(len(open)))}
+			return in.keepOpen("items_open", strconv.Itoa(len(open)), "count", strconv.Itoa(len(open)))
 		}
 	}
 	for _, sib := range in.Siblings {
 		if !sib.Landed {
-			return closeDecision{Reason: in.t("fleet_issue_keep_sibling", "task", sib.Task.ID, "status", string(sib.Task.Status))}
+			return in.keepOpen("sibling", sib.Task.ID, "task", sib.Task.ID, "status", string(sib.Task.Status))
 		}
 	}
 	return closeDecision{Close: true}
@@ -824,7 +862,7 @@ func issueFirstNonEmpty(vals ...string) string {
 
 func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project fleet.Project, opts IssueSyncOptions) (*IssueSyncResult, error) {
 	in := issueSyncInput{Task: task, Project: project, Loc: issueLocalizerFor(s.Messages, s.issueLanguage(project))}
-	in.Authorized = opts.AuthorizeClose || strings.EqualFold(strings.TrimSpace(project.Bindings[FleetProjectBindingIssueAutoClose]), "true")
+	in.Authorized = opts.AuthorizeClose || fleetIssueAutoClose(project)
 	in.Checks = s.currentRunChecks(ctx, task.ID)
 	in.Items, in.Ticked = s.linkedItems(ctx, task.ID)
 
@@ -875,11 +913,11 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 		if s.Acceptance != nil {
 			state, err := s.Acceptance(ctx, task.ID)
 			if err != nil {
-				in.Acceptance = &acceptGate{Message: in.t("fleet_issue_gate_unreadable")}
+				in.Acceptance = &acceptGate{Code: "unreadable", Message: in.t("fleet_issue_gate_unreadable")}
 			} else if state.Structured {
 				gate := evaluateAcceptGate(state, true)
 				if gate.OK && in.Issue != nil && !issueCriteriaCovered(state, in.Issue) {
-					gate = acceptGate{Message: in.t("fleet_issue_gate_criteria_changed")}
+					gate = acceptGate{Code: "criteria_changed", Message: in.t("fleet_issue_gate_criteria_changed")}
 				}
 				in.Acceptance = &gate
 			}
@@ -923,12 +961,28 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 	var closeErr error
 	if d.Close {
 		if closeErr = s.Host.CloseIssue(ctx, project.RepoPath, task.Source.IssueNumber); closeErr != nil {
-			d = closeDecision{Reason: in.t("fleet_issue_keep_close_failed")}
+			d = in.keepOpen("close_failed", "")
 		}
 	}
 	body := renderIssueComment(in, d)
 	sum := sha256.Sum256([]byte(body))
-	res := &IssueSyncResult{TaskID: task.ID, Issue: task.Source.IssueNumber, Stage: in.Stage, CommentHash: hex.EncodeToString(sum[:8]), KeptOpen: d.Reason, status: in.Task.Status, commit: in.LocalSHA}
+	res := &IssueSyncResult{TaskID: task.ID, Issue: task.Source.IssueNumber, Stage: in.Stage, CommentHash: hex.EncodeToString(sum[:8]), KeptOpen: d.Reason, status: in.Task.Status, commit: in.LocalSHA,
+		keptCode: d.Code, keptDetail: d.Detail, unauthorized: d.Code == issueKeptNotAuthorized}
+	if res.unauthorized {
+		// Say what the owner would run into, rather than offer a go-ahead
+		// that is not going to close anything.
+		asked := in
+		asked.Authorized = true
+		if would := decideClose(asked); !would.Close {
+			res.keptCode, res.keptDetail = would.Code, would.Detail
+		}
+	}
+	switch {
+	case d.Close || d.AlreadyClosed:
+		res.issueState = issueStateClosed
+	case in.Issue != nil:
+		res.issueState = issueStateOpen
+	}
 
 	if err := s.Host.UpsertComment(ctx, project.RepoPath, task.Source.IssueNumber, fleetIssueMarker(task.ID), body); err != nil {
 		return res, fmt.Errorf("update issue #%d comment: %w", task.Source.IssueNumber, err)
@@ -939,6 +993,10 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 	if d.Close {
 		res.Closed = true
 		_, _ = s.Store.AppendEvent(ctx, task.ID, fleetEventIssueClosed, map[string]any{"issue": task.Source.IssueNumber})
+		for _, sib := range in.Siblings {
+			// Their last result says the issue is open.
+			s.refresh[sib.Task.ID] = true
+		}
 	}
 	res.Settled = settledStage(in, d)
 	res.inconclusive = (needIssue && in.Issue == nil) || (task.PRNumber > 0 && in.Stage == issueStageUnconfirmed)
@@ -969,8 +1027,8 @@ func issueCriteriaCovered(state acceptState, issue *ghissue.IssueContext) bool {
 
 // settledStage reports whether later re-checks can add nothing: the change
 // has landed (or is abandoned, or is local-only and no longer compared with a
-// remote) and the issue is closed or closing was not authorized. An
-// unauthorized merged task is revisited only when an operator asks.
+// remote) and the issue is closed or closing was not authorized. What is
+// still done about an unauthorized merged task is in needsRecheck.
 func settledStage(in issueSyncInput, d closeDecision) bool {
 	switch in.Stage {
 	case issueStageLocalMerged:
@@ -978,7 +1036,7 @@ func settledStage(in issueSyncInput, d closeDecision) bool {
 	case issueStageProblem, issueStagePRClosed, issueStageCancelled, issueStageReport:
 		return true
 	case issueStageMerged, issueStagePushed, issueStageEvidenceComplete:
-		return in.Task.Status != fleet.StatusReviewReady && (d.Close || d.AlreadyClosed || !in.Authorized)
+		return in.Task.Status != fleet.StatusReviewReady && (d.Close || d.AlreadyClosed || (!in.Authorized && in.Issue != nil))
 	}
 	return false
 }

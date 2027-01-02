@@ -443,6 +443,7 @@
     "fleet_card_meter_unpriced": "⏱ {elapsed} · 💰 not priced ({tokens} tokens)",
     "fleet_card_action_queued": "Waiting for a slot",
     "fleet_card_wait_open": "Waiting on {issues}; starts by itself once they are done",
+    "fleet_card_wait_close_pending": "The task for {issues} is done; only the issue is left to close. Close it on the dashboard",
     "fleet_card_wait_not_completed": "{issues}: closed without being done. Finish or reopen it, or remove the dependency line from the issue",
     "fleet_card_wait_cycle": "{issues}: dependency cycle. Remove one of the dependency lines",
     "fleet_card_wait_self": "{issues}: the issue lists itself as a dependency. Remove that line",

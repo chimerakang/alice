@@ -69,6 +69,7 @@ export interface ProjectDraft {
   max_concurrent: string;
   serial: boolean;
   skip_merge_checks: boolean;
+  issue_auto_close: boolean;
   /** Empty is the fleet's default. */
   issue_language: string;
   task_budget: string;
@@ -85,6 +86,7 @@ export function projectDraft(p: FleetProject): ProjectDraft {
     max_concurrent: String(p.max_concurrent || 1),
     serial: Boolean(p.serial),
     skip_merge_checks: Boolean(p.skip_merge_checks),
+    issue_auto_close: Boolean(p.issue_auto_close),
     issue_language: p.issue_language ?? "",
     task_budget: p.budget?.task_cost_usd ? String(p.budget.task_cost_usd) : "",
     daily_budget: p.budget?.daily_cost_usd ? String(p.budget.daily_cost_usd) : "",
@@ -109,6 +111,7 @@ export function projectRequest(d: ProjectDraft): { req: FleetProjectRequest | nu
       max_concurrent: concurrent,
       serial: d.serial,
       skip_merge_checks: d.skip_merge_checks,
+      issue_auto_close: d.issue_auto_close,
       issue_language: d.issue_language,
       budget: { task_cost_usd: task, daily_cost_usd: daily },
     },

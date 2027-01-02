@@ -8,14 +8,14 @@ import en from "@/i18n/en.json";
 import zh from "@/i18n/zh-TW.json";
 import type { FleetDependencyState, FleetDependencyWait, FleetTask } from "@/types/fleet";
 
-const api = vi.hoisted(() => ({ act: vi.fn(), getTask: vi.fn(), getDigest: vi.fn() }));
+const api = vi.hoisted(() => ({ act: vi.fn(), closeIssue: vi.fn(), getTask: vi.fn(), getDigest: vi.fn() }));
 vi.mock("@/lib/fleetApi", async (original) => ({ ...(await original<typeof import("@/lib/fleetApi")>()), fleetApi: api }));
 
 import FleetTaskCard from "./FleetTaskCard";
 import { describeEvent, groupByColumn, statusLabelKey } from "@/lib/fleet";
 import { useFleetStore } from "@/stores/fleetStore";
 
-const STATES: FleetDependencyState[] = ["open", "not_completed", "cycle", "self", "not_landed", "issue_busy", "unknown"];
+const STATES: FleetDependencyState[] = ["open", "close_pending", "not_completed", "cycle", "self", "not_landed", "issue_busy", "unknown"];
 
 const wait = (over: Partial<FleetDependencyWait> = {}): FleetDependencyWait => ({
   state: "open",
@@ -88,6 +88,50 @@ describe("a task waiting on dependencies", () => {
     expect(container.textContent).toContain("HTTP 502");
   });
 
+  const pending = () =>
+    wait({
+      state: "close_pending",
+      blockers: [{ issue: 309, state: "close_pending", detail: "", url: "", task_id: "t9", issue_open: { reason: "not_authorized", detail: "" } }],
+    });
+  const merged = (issue_open: FleetTask["issue_open"]) => task({ id: "t9", issue_number: 309, status: "done", dependency_wait: null, actions: [], issue_open });
+  const show = (w: FleetDependencyWait) => act(async () => useFleetStore.setState({ tasks: { w1: task({ dependency_wait: w }) } }));
+
+  it("names the finished task and closes its issue from here", async () => {
+    await show(pending());
+    const blocker = container.querySelector('[data-blocker="309"]')!;
+    expect(blocker.textContent).toContain("只差關閉 issue");
+    expect(blocker.querySelector('a[href="/fleet/tasks/t9"]')).not.toBeNull();
+    api.closeIssue.mockResolvedValue(merged(null));
+    await act(async () => button("close-issue")!.click());
+    expect(api.closeIssue).toHaveBeenCalledWith("t9");
+    expect(container.querySelector('[data-testid="issue-closed"]')?.textContent).toContain("#309");
+    expect(button("close-issue")).toBeNull();
+  });
+
+  it("says why the issue was not closed", async () => {
+    await show(pending());
+    api.closeIssue.mockResolvedValue(merged({ reason: "items_open", detail: "2" }));
+    await act(async () => button("close-issue")!.click());
+    expect(container.querySelector('[data-testid="issue-open"]')?.textContent).toContain("沒有關閉 issue #309：仍有 2 項驗收條件未完成");
+    api.closeIssue.mockRejectedValue(new Error("gh: 502"));
+    await act(async () => button("close-issue")!.click());
+    expect(container.textContent).toContain("gh: 502");
+    // Something else changed since: the old answer no longer stands.
+    const later = pending();
+    later.blockers[0].issue_open = { reason: "checks_failed", detail: "" };
+    await show(later);
+    expect(container.querySelector('[data-testid="issue-open"]')?.textContent).toContain("仍開著：驗收未通過");
+    expect(button("close-issue")).not.toBeNull();
+  });
+
+  it("shows on a merged task's own card why its issue is open", async () => {
+    await act(async () => useFleetStore.setState({ tasks: { w1: merged({ reason: "not_authorized", detail: "" }) } }));
+    expect(container.textContent).toContain("issue #309 仍開著：專案沒有開啟自動關閉");
+    expect(button("close-issue")!.closest("a")).toBeNull();
+    await act(async () => useFleetStore.setState({ tasks: { w1: merged(null) } }));
+    expect(container.querySelector('[data-testid="issue-open"]')).toBeNull();
+  });
+
   it("asks before it cancels", async () => {
     await act(async () => button("cancel")!.click());
     expect(api.act).not.toHaveBeenCalled();
@@ -122,5 +166,6 @@ describe("a task waiting on dependencies", () => {
       }
     }
     expect(Object.keys(zh.fleet.wait).sort()).toEqual(Object.keys(en.fleet.wait).sort());
+    expect(Object.keys(zh.fleet.issue_open).sort()).toEqual(Object.keys(en.fleet.issue_open).sort());
   });
 });

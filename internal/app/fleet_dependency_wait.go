@@ -36,7 +36,8 @@ const (
 )
 
 // fleetLifecycleEvents are the events clients follow.
-var fleetLifecycleEvents = append(slices.Clone(fleet.LifecycleEvents), legacyEventDependencyWaiting, legacyEventDependencyReady)
+var fleetLifecycleEvents = append(slices.Clone(fleet.LifecycleEvents), legacyEventDependencyWaiting, legacyEventDependencyReady,
+	fleetEventIssueSyncResult)
 
 // fleetDependencyActor releases and cancels waiting tasks on nobody's request.
 var fleetDependencyActor = fleet.Actor{ID: "alice", Via: "dependencies"}
@@ -84,7 +85,7 @@ func (w dependencyWait) reason() string {
 func (w dependencyWait) same(o dependencyWait) bool {
 	return w.State == o.State && (w.State == dependencyUnknown || w.Detail == o.Detail) &&
 		slices.EqualFunc(w.Blockers, o.Blockers, func(a, b issueDependency) bool {
-			return a.Issue == b.Issue && a.State == b.State && (a.State == dependencyUnknown || a.Detail == b.Detail)
+			return a.Issue == b.Issue && a.State == b.State && a.Task == b.Task && (a.State == dependencyUnknown || a.Detail == b.Detail)
 		})
 }
 
@@ -403,8 +404,13 @@ func (f *FleetService) recheckAllWaiting(ctx context.Context) {
 	}
 }
 
-// endsDependency reports whether an event may have finished a dependency.
+// endsDependency reports whether an event may have finished a dependency, or
+// changed what the owner has to do about it.
 func endsDependency(ev fleet.Event) bool {
+	if ev.Type == fleetEventIssueSyncResult {
+		var rec issueSyncRecord
+		return json.Unmarshal(ev.Payload, &rec) == nil && landedStage(rec.Stage)
+	}
 	if ev.Type != fleet.EventStatus {
 		return true
 	}
@@ -416,7 +422,7 @@ func endsDependency(ev fleet.Event) bool {
 // its issue is closed, and at the interval milestone batches use for what
 // happens on GitHub alone.
 func (f *FleetService) runDependencyWaits(ctx context.Context) error {
-	events, err := f.Bus.Subscribe(ctx, fleet.EventFilter{Types: []string{fleet.EventStatus, fleetEventIssueClosed, fleetEventPRLanded}})
+	events, err := f.Bus.Subscribe(ctx, fleet.EventFilter{Types: []string{fleet.EventStatus, fleetEventIssueClosed, fleetEventPRLanded, fleetEventIssueSyncResult}})
 	if err != nil {
 		return err
 	}

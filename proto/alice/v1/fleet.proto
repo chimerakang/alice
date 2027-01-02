@@ -52,6 +52,9 @@ message FleetProject {
   string issue_language = 16;
   // True when its pull requests are merged without waiting for their checks.
   bool skip_merge_checks = 17;
+  // True when the fleet closes an issue once its task is merged and every
+  // other condition for closing holds. Approving a merge never implies it.
+  bool issue_auto_close = 18;
 }
 
 message FleetProjectList {
@@ -138,6 +141,24 @@ message FleetTask {
   // depends on are done. It is not executable: it takes no slot and runs no
   // agent. Absent on a queued task that only waits for a slot.
   FleetDependencyWait dependency_wait = 43;
+  // Set on a done ship task whose change is merged while its issue is still
+  // open, as of the last issue sync.
+  FleetIssueOpen issue_open = 44;
+}
+
+// FleetIssueOpen is why the issue of a merged task is open. POST
+// /api/fleet/tasks/{id}/sync-issue?close=true closes it, unless reason names
+// a condition that is not met.
+message FleetIssueOpen {
+  // "not_authorized" when only the owner's go-ahead is missing. Otherwise the
+  // condition that is not met: "local_only", "remote_unread", "no_checks",
+  // "checks_failed", "no_item_record", "no_criteria", "items_open",
+  // "acceptance_items_not_approved", "acceptance_unreadable",
+  // "acceptance_criteria_changed", "issue_unreadable" or "sibling".
+  string reason = 1;
+  // What the reason is about: a count for "items_open", item IDs for
+  // "acceptance_items_not_approved", a task ID for "sibling".
+  string detail = 2;
 }
 
 // FleetDependencyWait is why a task cannot start yet.
@@ -156,13 +177,18 @@ message FleetDependencyWait {
 // FleetDependencyBlocker is one issue that holds a task back.
 message FleetDependencyBlocker {
   int32 issue = 1;
-  // "open", "not_completed" (closed without being done), "cycle", "self",
+  // "open", "close_pending" (open, but its work is merged and only closing
+  // the issue is left; see task_id), "not_completed" (closed without being done), "cycle", "self",
   // "not_landed" (done, but not in the target branch yet), "issue_busy"
   // (another task handles the waiting issue itself) or "unknown".
   string state = 2;
   string detail = 3;
   // The issue's web address, or empty when it is not known.
   string url = 4;
+  // With "close_pending", the finished task whose issue is to be closed.
+  string task_id = 5;
+  // With "close_pending", why that issue is open. Absent once it is closed.
+  FleetIssueOpen issue_open = 6;
 }
 
 // FleetQuestion is a question an agent asked with options to choose from. All
@@ -593,6 +619,8 @@ message FleetProjectRequest {
   string issue_language = 10;
   // See FleetProject.skip_merge_checks. Left out, it is false.
   bool skip_merge_checks = 11;
+  // See FleetProject.issue_auto_close. Left out, it is false.
+  bool issue_auto_close = 12;
 }
 
 // An open GitHub issue of a project, as offered for dispatch.

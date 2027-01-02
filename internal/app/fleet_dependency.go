@@ -19,6 +19,7 @@ import (
 // Why one dependency holds an issue back.
 const (
 	dependencyOpen         = "open"          // still open: its work is to come
+	dependencyClosePending = "close_pending" // still open, but the task that handled it is done and merged
 	dependencyNotCompleted = "not_completed" // closed without being done: the work is not coming
 	dependencyCycle        = "cycle"         // it depends, in turn, on the issue itself
 	dependencySelf         = "self"          // the issue names itself
@@ -30,7 +31,7 @@ const (
 // dependencySeverity orders the reasons: with several, the first one here
 // names the wait. Those only the owner can clear come first.
 var dependencySeverity = []string{
-	dependencySelf, dependencyCycle, dependencyNotCompleted, dependencyIssueBusy,
+	dependencySelf, dependencyCycle, dependencyNotCompleted, dependencyIssueBusy, dependencyClosePending,
 	dependencyOpen, dependencyNotLanded, dependencyUnknown,
 }
 
@@ -40,7 +41,10 @@ type issueDependency struct {
 	State  string `json:"state"`
 	Detail string `json:"detail,omitempty"`
 	URL    string `json:"url,omitempty"`
-	err    error
+	// Task is the finished task whose issue is to be closed, when State is
+	// dependencyClosePending.
+	Task string `json:"task,omitempty"`
+	err  error
 }
 
 // dependencyFollowLimit bounds how many issues a single dispatch reads to
@@ -155,9 +159,43 @@ func (p *dependencyPass) unmet(ctx context.Context, number int, body string, lan
 	follow := func(int) bool { return len(p.issues)+len(p.errs) < dependencyFollowLimit }
 	found := judgeDependencies(number, body, markers, lookup, follow)
 	if len(found) > 0 || !landed {
+		p.markClosePending(ctx, found)
 		return found
 	}
 	return p.notLanded(ctx, number, parseDependencies(body, markers))
+}
+
+// listTasks reads the project's tasks, newest first, once per pass.
+func (p *dependencyPass) listTasks(ctx context.Context) error {
+	if p.listed {
+		return nil
+	}
+	tasks, err := p.f.Store.ListTasks(ctx, fleet.TaskFilter{ProjectID: p.project.ID, Order: fleet.NewestFirst})
+	if err != nil {
+		return err
+	}
+	p.tasks, p.listed = tasks, true
+	return nil
+}
+
+// markClosePending tells open dependencies whose work is merged, and which
+// only need their issue closed, from those still to be done.
+func (p *dependencyPass) markClosePending(ctx context.Context, unmet []issueDependency) {
+	for i := range unmet {
+		if unmet[i].State != dependencyOpen {
+			continue
+		}
+		if err := p.listTasks(ctx); err != nil {
+			return // "open" is still true
+		}
+		task, ok := newestShipTask(p.tasks, unmet[i].Issue)
+		if !ok {
+			continue
+		}
+		if open, ok := p.f.IssueSync.IssueOpen(ctx, task); ok && open.Landed {
+			unmet[i].State, unmet[i].Task = dependencyClosePending, task.ID
+		}
+	}
 }
 
 // notLanded returns the finished dependencies whose work a task started now
@@ -174,12 +212,8 @@ func (p *dependencyPass) notLanded(ctx context.Context, number int, deps []int) 
 		}
 		return issueDependency{Issue: n, State: state, Detail: detail, URL: p.issues[n].URL, err: err}
 	}
-	if !p.listed {
-		tasks, err := p.f.Store.ListTasks(ctx, fleet.TaskFilter{ProjectID: p.project.ID, Order: fleet.NewestFirst})
-		if err != nil {
-			return []issueDependency{hold(deps[0], dependencyUnknown, "", err)}
-		}
-		p.tasks, p.listed = tasks, true
+	if err := p.listTasks(ctx); err != nil {
+		return []issueDependency{hold(deps[0], dependencyUnknown, "", err)}
 	}
 
 	var unmet []issueDependency

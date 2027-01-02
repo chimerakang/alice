@@ -443,6 +443,7 @@
     "fleet_card_meter_unpriced": "⏱ {elapsed} · 💰 未計價（{tokens} tokens）",
     "fleet_card_action_queued": "等待空位",
     "fleet_card_wait_open": "等待 {issues}，完成後會自動開工",
+    "fleet_card_wait_close_pending": "{issues} 的任務已完成，只差關閉 issue；請到 dashboard 關閉",
     "fleet_card_wait_not_completed": "{issues} 未完成就關單。請完成或重開它，或移除 issue 內文的相依標記",
     "fleet_card_wait_cycle": "{issues} 形成循環相依。請移除其中一條相依標記",
     "fleet_card_wait_self": "{issues} 把自己列為相依。請移除那一行標記",

@@ -1,10 +1,13 @@
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
+import FleetIssueOpen from "@/components/fleet/FleetIssueOpen";
 import type { FleetDependencyWait as Wait } from "@/types/fleet";
 
 /**
  * Why a task has not started: what its issue depends on, each linked to
- * GitHub, and what clears the wait. It holds links, so it must not be placed
- * inside one.
+ * GitHub, and what clears the wait. An issue that only has to be closed can be
+ * closed from here. It holds links and buttons, so it must not be placed
+ * inside a link.
  */
 export default function FleetDependencyWait({ wait, compact = false }: { wait: Wait; compact?: boolean }) {
   const { t } = useTranslation();
@@ -25,6 +28,15 @@ export default function FleetDependencyWait({ wait, compact = false }: { wait: W
               )}{" "}
               {t(`fleet.wait.blocker_${b.state}`)}
               {b.detail && <span className="text-gray-500"> ({b.detail})</span>}
+              {b.task_id && (
+                <>
+                  {" · "}
+                  <Link to={`/fleet/tasks/${b.task_id}`} className="text-primary hover:underline">
+                    {t("fleet.wait.open_task")}
+                  </Link>
+                  <FleetIssueOpen taskId={b.task_id} issue={b.issue} open={b.issue_open} compact className="mt-1" />
+                </>
+              )}
             </li>
           ))}
         </ul>

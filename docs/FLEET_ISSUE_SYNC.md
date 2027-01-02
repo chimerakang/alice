@@ -1,8 +1,31 @@
-# Fleet issue 回寫：local-only 任務的推送
+# Fleet issue 回寫與關閉
+
+## 合併後關閉 issue（#317）
+
+PR 合併到非預設分支時，GitHub 不會依「Closes #」關閉 issue，由 Fleet 決定是否關閉。核准合併不等於同意關閉 issue，授權有兩種：
+
+| 授權方式 | 範圍 |
+|---|---|
+| 專案設定頁的「合併後自動關閉 issue」（`issue_auto_close`，預設關閉） | 整個專案 |
+| 任務卡片、詳情頁或等待中任務的「關閉 issue」，等同 `POST /api/fleet/tasks/{id}/sync-issue?close=true` | 單一任務，只用一次 |
+
+兩種授權都只在以下條件全部成立時才關閉：變更已在遠端的目標分支、驗收通過、驗收項目全部完成、沒有未完成的關聯任務。條件不符時 issue 維持開啟，並顯示實際原因。
+
+- 設定以 `PUT /api/fleet/projects/{id}` 的 `issue_auto_close` 寫入，省略視為 `false`（與 `skip_merge_checks` 相同）。寫入後立即生效，不需重啟；變更記入稽核的 `update_project`。單一任務的授權記為 `close_issue`。
+- 開啟後，先前只因未授權而留著 issue 的任務會在下一次同步（約 2 分鐘內）補查一次，不限合併多久。條件不符的任務之後照一般規則，合併 14 天內持續複查。
+- 關閉設定不會重開 issue；人工重開的 issue 也不會再被自動關閉。
+
+### API
+
+已合併但 issue 仍開著的任務帶 `issue_open`（`reason`、`detail`）。`reason` 為 `not_authorized` 時只差授權，其他值是未成立的條件，完整清單見 `proto/alice/v1/fleet.proto` 的 `FleetIssueOpen`。只合併到本機的任務也會帶這個欄位，原因是 `local_only` 或 `remote_unread`，此時無法關閉。
+
+`issue_open` 是上一次同步的結果。在 GitHub 人工關閉 issue 後，合併 14 天內的任務每隔 `local_push_recheck_minutes` 更新一次；更早的任務在按「關閉 issue」時更新。這個版本之前就已同步、且合併超過 14 天的任務沒有這項紀錄，不顯示原因，但開啟自動關閉後仍會補查。
+
+## local-only 任務的推送
 
 local-only 任務核准後只快轉本機的目標分支。專案有設定 remote 時，`FleetIssueSync` 會再確認這個變更是否已推送，並更新 issue 留言。
 
-## 判定
+### 判定
 
 - 抓取 `<remote>/<目標分支>`，檢查它是否**包含**任務的 commit。分支在推送後繼續前進、或經由 PR 以 merge commit 併入，都能判定。
 - 已包含：留言改為「已推送到遠端」，並依既有規則（`issue_auto_close` 或操作者授權、驗收通過、項目完成、沒有未完成的關聯任務）決定是否關閉 issue。
@@ -10,7 +33,7 @@ local-only 任務核准後只快轉本機的目標分支。專案有設定 remot
 - 抓取逾時或失敗：留言與紀錄的結果不變，原因記在任務的 `issue_sync.error` 事件。
 - 以 **squash 或 cherry-pick** 併入會產生不同的 commit，不會辨識，避免誤關。請自行關閉 issue。
 
-## 複查
+### 複查
 
 | 設定（`fleet`） | 預設 | 說明 |
 |---|---|---|

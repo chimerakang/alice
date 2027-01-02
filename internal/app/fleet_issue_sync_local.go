@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -69,13 +68,12 @@ func (s *FleetIssueSync) landedLocally(ctx context.Context, task fleet.Task) boo
 // landedRecord returns the last sync result, when it told the issue where the
 // currently approved change had landed.
 func (s *FleetIssueSync) landedRecord(ctx context.Context, taskID string) (issueSyncRecord, bool) {
-	var rec issueSyncRecord
-	res, ok, err := s.Store.LastEvent(ctx, taskID, fleetEventIssueSyncResult)
-	if err != nil || !ok || json.Unmarshal(res.Payload, &rec) != nil {
+	rec, id, ok := s.lastRecord(ctx, taskID)
+	if !ok {
 		return issueSyncRecord{}, false
 	}
 	approved, ok, err := s.Store.LastEvent(ctx, taskID, fleet.EventDeliveryApproved)
-	if err != nil || !ok || approved.ID > res.ID {
+	if err != nil || !ok || approved.ID > id {
 		return issueSyncRecord{}, false
 	}
 	return rec, rec.Stage == issueStageLocalMerged || rec.Stage == issueStagePushed
@@ -120,6 +118,9 @@ func (s *FleetIssueSync) resolveLocal(ctx context.Context, in *issueSyncInput) {
 
 // needsRecheck reports whether the timer should sync a task again.
 func (s *FleetIssueSync) needsRecheck(ctx context.Context, task fleet.Task) bool {
+	if s.needsRefresh(task) || s.awaitsAutoClose(ctx, task) {
+		return true
+	}
 	recent := time.Since(task.UpdatedAt) <= fleetIssueSyncLookback
 	if s.landedLocally(ctx, task) {
 		project, err := s.Store.GetProject(ctx, task.ProjectID)
@@ -142,5 +143,5 @@ func (s *FleetIssueSync) needsRecheck(ctx context.Context, task fleet.Task) bool
 			recent = recent || within
 		}
 	}
-	return recent && !s.settled(ctx, task)
+	return recent && (!s.settled(ctx, task) || s.openIssueDue(ctx, task))
 }

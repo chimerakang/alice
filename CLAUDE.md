@@ -66,7 +66,7 @@ Hermes planner/executor、plan-execute engine 的執行路徑與 `/hermes`、`/g
 - Task & Issue Management、`MASTER_TASKS.md` 生成：讀 [`docs/playbooks/tasks.md`](docs/playbooks/tasks.md)
 - Subtask 拆分框架與驗收標準：讀 [`docs/SUBTASK_FRAMEWORK.md`](docs/SUBTASK_FRAMEWORK.md) 與 [`docs/SUBTASK_DECISION_CARD.md`](docs/SUBTASK_DECISION_CARD.md)
 - Fleet Ship 完成後的獨立 AI Code Review（`ai_review` binding、`FleetReviewPassed`）：讀 [`docs/FLEET_REVIEW.md`](docs/FLEET_REVIEW.md)
-- local-only 任務推送後的 issue 回寫與複查：讀 [`docs/FLEET_ISSUE_SYNC.md`](docs/FLEET_ISSUE_SYNC.md)
+- 合併後關閉 issue（`issue_auto_close`、`issue_open`）、local-only 任務推送後的 issue 回寫與複查：讀 [`docs/FLEET_ISSUE_SYNC.md`](docs/FLEET_ISSUE_SYNC.md)
 - 合併被 PR 檢查（CI）擋下、緩衝時間與 `skip_merge_checks`：讀 [`docs/FLEET_MERGE_CHECKS.md`](docs/FLEET_MERGE_CHECKS.md)
 - 單筆派工的相依等待（`held`、`dependency_wait`）：讀 [`docs/FLEET_DEPENDENCY_WAIT.md`](docs/FLEET_DEPENDENCY_WAIT.md)
 - agent 提問附選項（`fleet-question` 區塊、`fleet.questions` 上限、回答紀錄）：讀 [`docs/FLEET_QUESTIONS.md`](docs/FLEET_QUESTIONS.md)

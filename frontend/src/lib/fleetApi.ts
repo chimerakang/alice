@@ -207,6 +207,9 @@ export const fleetApi = {
   act: (id: string, action: FleetTaskAction, body?: { text?: string; ignore_budget?: boolean; reason?: string }) =>
     request<FleetTask>("POST", `/api/fleet/tasks/${enc(id)}/${action}`, body ?? {}, true),
 
+  /** The owner's go-ahead to close a merged task's issue. It stays open, with the reason in issue_open, when a condition is not met. */
+  closeIssue: (id: string) => request<FleetTask>("POST", `/api/fleet/tasks/${enc(id)}/sync-issue?close=true`, {}, true),
+
   /** Answers the question a task waits on; refused when that is no longer this one. */
   answerQuestion: (id: string, question_id: string, answers: FleetAnswer[], text: string) =>
     request<FleetTask>("POST", `/api/fleet/tasks/${enc(id)}/reply`, { question_id, answers, text }, true),

@@ -30,6 +30,7 @@
 | `cycle` | 前置 issue 又相依回這張 | 修改其中一張的內文 |
 | `not_completed` | 前置未完成就關單（例如 not planned） | 重開並完成前置，或從內文移除這項相依 |
 | `issue_busy` | 同一 issue 有另一個未結束的任務（例如重試了先前失敗的任務），alice-core 也會拒絕解除（`ErrSourceBusy`） | 任務繼續等待，另一個結束後自動開工；或取消其中一個 |
+| `close_pending` | 前置任務已完成並合併，只差 issue 未關閉 | 在卡片上按「關閉 issue」，或開啟專案的自動關閉（見 [`FLEET_ISSUE_SYNC.md`](FLEET_ISSUE_SYNC.md)） |
 | `open` | 前置尚未結案（包括前置任務被取消） | 完成前置 |
 | `not_landed` | 前置已結案，成果還沒進目標分支 | 核准或合併前置的任務 |
 | `unknown` | 讀不到 GitHub 或遠端 | 自動重試；無法確認時不會開工 |
@@ -40,13 +41,13 @@
 
 ## 重新檢查與取消
 
-自動重查的時機：服務啟動、任務結束、issue 結案或 PR 合併的事件，以及每隔 `fleet.milestone.reconcile_seconds`（預設 120 秒）。等待狀態存在資料庫，重啟後接續。
+自動重查的時機：服務啟動、任務結束、issue 結案或 PR 合併的事件、已合併任務的 issue 同步結果，以及每隔 `fleet.milestone.reconcile_seconds`（預設 120 秒）。等待狀態存在資料庫，重啟後接續。
 
 卡片與詳情頁有「重新檢查」和「取消」；Telegram 卡片有取消按鈕。取消後不會再自動啟動，要重做請重新派工。
 
 ## API
 
-- `GET /api/fleet/tasks`、`GET /api/fleet/tasks/{id}`：等待中的任務 `status` 為 `queued`，並帶 `dependency_wait`（`state`、`blockers[]`、`detail`、`since`、`checked_at`）。沒有 `dependency_wait` 的 `queued` 才是可執行的排隊任務。
+- `GET /api/fleet/tasks`、`GET /api/fleet/tasks/{id}`：等待中的任務 `status` 為 `queued`，並帶 `dependency_wait`（`state`、`blockers[]`、`detail`、`since`、`checked_at`）。`close_pending` 的 blocker 另有 `task_id`（要關閉 issue 的任務）與 `issue_open`（未關閉的原因；關閉後就沒有這個欄位），以 `POST /api/fleet/tasks/{task_id}/sync-issue?close=true` 關閉。沒有 `dependency_wait` 的 `queued` 才是可執行的排隊任務。
 - `POST /api/fleet/tasks/{id}/recheck`、`POST /api/fleet/tasks/{id}/cancel`。
 - 事件：`hold`（開始等待及原因改變時，`data` 內容同 `dependency_wait` 的 `state`、`blockers`、`detail`），以及 `status` 的 `held → queued`（轉為可執行）。
 - 稽核：建立記為 `hold`，自動解除記為 `release`（操作者 `alice`、來源 `dependencies`），取消記為 `cancel`。
@@ -69,6 +70,6 @@
 ## 測試
 
 ```bash
-go test ./internal/app -run 'Waiting|Dependenc|FleetDispatch|Milestone|FleetHold|ReleasedCriteria|FleetAdopts'
+go test ./internal/app -run 'Waiting|Dependenc|IssueOpen|IssueAutoClose|FleetDispatch|Milestone|FleetHold|ReleasedCriteria|FleetAdopts'
 cd frontend && npx vitest run src/components/fleet
 ```

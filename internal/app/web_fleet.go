@@ -317,6 +317,7 @@ func fleetProjectProto(p fleet.Project, topics []topicBinding) *alicev1.FleetPro
 		MaxConcurrent:   int32(p.MaxConcurrent),
 		Serial:          p.Serial,
 		SkipMergeChecks: p.SkipMergeChecks,
+		IssueAutoClose:  fleetIssueAutoClose(p),
 		IssueLanguage:   strings.TrimSpace(p.Bindings[FleetProjectBindingIssueLanguage]),
 		BranchPrefix:    p.BranchPrefix,
 		GithubAvailable: p.Remote != "",
@@ -520,7 +521,8 @@ func (wi *WebInterface) fleetListTasks(ctx context.Context, svc *FleetService, r
 		fleetAnnotateModel(ctx, svc, entry, t)
 		fleetActionsProto(entry, svc.TaskActionsForList(ctx, t))
 		fleetAnnotateSerialHold(ctx, svc.Store, entry, t)
-		fleetAnnotateDependencyWait(entry, t)
+		fleetAnnotateDependencyWait(ctx, svc, entry, t)
+		entry.IssueOpen = fleetIssueOpenProto(ctx, svc, t)
 		fleetAnnotateQuestion(ctx, svc, entry, t)
 		entry.StaleDays = int32(svc.Config.staleDays(t, now))
 		entry.EndedOutside = svc.endedOutside(ctx, t)
@@ -539,7 +541,8 @@ func (wi *WebInterface) fleetTaskReply(ctx context.Context, svc *FleetService, t
 	fleetAnnotateModel(ctx, svc, out, task)
 	fleetActionsProto(out, svc.TaskActions(ctx, task))
 	fleetAnnotateSerialHold(ctx, svc.Store, out, task)
-	fleetAnnotateDependencyWait(out, task)
+	fleetAnnotateDependencyWait(ctx, svc, out, task)
+	out.IssueOpen = fleetIssueOpenProto(ctx, svc, task)
 	fleetAnnotateQuestion(ctx, svc, out, task)
 	out.StaleDays = int32(svc.Config.staleDays(task, time.Now()))
 	out.EndedOutside = svc.endedOutside(ctx, task)
@@ -798,6 +801,7 @@ func (wi *WebInterface) fleetRegisterProject(ctx context.Context, svc *FleetServ
 	if language != "" {
 		p.Bindings = map[string]string{FleetProjectBindingIssueLanguage: language}
 	}
+	setFleetIssueAutoClose(&p, req.IssueAutoClose)
 	if req.Budget != nil {
 		p.Budget.Task.CostUSD, p.Budget.Daily.CostUSD = req.Budget.TaskCostUsd, req.Budget.DailyCostUsd
 	}
@@ -837,6 +841,13 @@ func (wi *WebInterface) fleetUpdateProject(ctx context.Context, svc *FleetServic
 	if prefix != "" {
 		note += "; task branch prefix set to " + prefix
 	}
+	current, err := svc.Store.GetProject(ctx, r.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	if fleetIssueAutoClose(current) != req.IssueAutoClose {
+		note += fmt.Sprintf("; %s set to %t", FleetProjectBindingIssueAutoClose, req.IssueAutoClose)
+	}
 	out, err := svc.Commander.UpdateProject(ctx, wi.fleetWebActor(), r.PathValue("id"), note,
 		func(p *fleet.Project) error {
 			if branch != "" {
@@ -853,6 +864,7 @@ func (wi *WebInterface) fleetUpdateProject(ctx context.Context, svc *FleetServic
 			p.MaxConcurrent = int(req.MaxConcurrent)
 			p.Serial = req.Serial
 			p.SkipMergeChecks = req.SkipMergeChecks
+			setFleetIssueAutoClose(p, req.IssueAutoClose)
 			if language == "" {
 				delete(p.Bindings, FleetProjectBindingIssueLanguage)
 			} else {
@@ -1055,8 +1067,18 @@ func (wi *WebInterface) fleetTaskAction(ctx context.Context, svc *FleetService, 
 	case "sync-issue":
 		// Retries the issue update; ?close=true is the operator's go-ahead
 		// to close the issue if every other condition holds.
-		if _, err = svc.IssueSync.Sync(ctx, id, IssueSyncOptions{AuthorizeClose: r.URL.Query().Get("close") == "true"}); err == nil {
-			task, err = cmd.GetTask(ctx, id)
+		if task, err = cmd.GetTask(ctx, id); err != nil {
+			break
+		}
+		authorize := r.URL.Query().Get("close") == "true"
+		var synced *IssueSyncResult
+		synced, err = svc.IssueSync.Sync(ctx, id, IssueSyncOptions{AuthorizeClose: authorize})
+		if authorize {
+			detail := fmt.Sprintf("issue #%d", task.Source.IssueNumber)
+			if synced != nil && synced.KeptOpen != "" {
+				detail += " kept open: " + synced.KeptOpen
+			}
+			svc.auditAction(ctx, actor, fleetAuditCloseIssue, task, id, detail, err)
 		}
 	default:
 		return nil, fleetBadRequest("unknown action " + strconv.Quote(action))
@@ -1190,7 +1212,7 @@ func fleetAnnotateSerialHold(ctx context.Context, store *fleet.Store, entry *ali
 // fleetAnnotateDependencyWait says what a task kept for its issue's
 // dependencies waits on. Any other queued task has no such field, which is
 // how the two are told apart.
-func fleetAnnotateDependencyWait(entry *alicev1.FleetTask, task fleet.Task) {
+func fleetAnnotateDependencyWait(ctx context.Context, svc *FleetService, entry *alicev1.FleetTask, task fleet.Task) {
 	wait, ok := waitOf(task)
 	if !ok {
 		return
@@ -1199,8 +1221,25 @@ func fleetAnnotateDependencyWait(entry *alicev1.FleetTask, task fleet.Task) {
 		State: wait.State, Detail: wait.Detail, Since: fleetTime(wait.CreatedAt), CheckedAt: fleetTime(wait.CheckedAt),
 	}
 	for _, b := range wait.Blockers {
-		entry.DependencyWait.Blockers = append(entry.DependencyWait.Blockers, &alicev1.FleetDependencyBlocker{
-			Issue: int32(b.Issue), State: b.State, Detail: b.Detail, Url: b.URL,
-		})
+		blocker := &alicev1.FleetDependencyBlocker{
+			Issue: int32(b.Issue), State: b.State, Detail: b.Detail, Url: b.URL, TaskId: b.Task,
+		}
+		if b.Task != "" {
+			// Read now: the wait only notes that the issue was open.
+			if done, err := svc.Store.GetTask(ctx, b.Task); err == nil {
+				blocker.IssueOpen = fleetIssueOpenProto(ctx, svc, done)
+			}
+		}
+		entry.DependencyWait.Blockers = append(entry.DependencyWait.Blockers, blocker)
 	}
+}
+
+// fleetIssueOpenProto says why the issue of a merged task is open, or is nil
+// for any other task.
+func fleetIssueOpenProto(ctx context.Context, svc *FleetService, task fleet.Task) *alicev1.FleetIssueOpen {
+	open, ok := svc.IssueSync.IssueOpen(ctx, task)
+	if !ok {
+		return nil
+	}
+	return &alicev1.FleetIssueOpen{Reason: open.Code, Detail: open.Detail}
 }

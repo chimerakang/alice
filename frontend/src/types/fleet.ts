@@ -39,6 +39,8 @@ export interface FleetProject {
   serial?: boolean;
   /** Pull requests are merged without waiting for their checks. */
   skip_merge_checks?: boolean;
+  /** An issue is closed once its task is merged and every other condition for closing holds. */
+  issue_auto_close?: boolean;
   /** Language of the comments left on the project's GitHub issues; empty is the fleet's default. */
   issue_language?: string;
   branch_prefix: string;
@@ -58,6 +60,7 @@ export interface FleetBlockedAction {
 /** Why one issue holds a task back; also why the task as a whole waits. */
 export type FleetDependencyState =
   | "open"
+  | "close_pending"
   | "not_completed"
   | "cycle"
   | "self"
@@ -71,6 +74,18 @@ export interface FleetDependencyBlocker {
   detail: string;
   /** The issue's address on GitHub, or "" when it is not known. */
   url: string;
+  /** With "close_pending": the finished task whose issue is to be closed. */
+  task_id?: string;
+  /** With "close_pending": why that issue is open; null once it is closed. */
+  issue_open?: FleetIssueOpen | null;
+}
+
+/** Why the issue of a merged task is still open. */
+export interface FleetIssueOpen {
+  /** "not_authorized" when only the owner's go-ahead is missing, else the condition that is not met. */
+  reason: string;
+  /** What the reason is about: a count, item IDs or a task ID. */
+  detail: string;
 }
 
 export interface FleetDependencyWait {
@@ -113,6 +128,8 @@ export interface FleetAnswer {
 export interface FleetTask {
   /** Set while a queued task is kept for the issues it depends on; it cannot run until then. */
   dependency_wait?: FleetDependencyWait | null;
+  /** Set on a merged task whose issue is still open. */
+  issue_open?: FleetIssueOpen | null;
   /** The question with options the task waits on; null when it asked in plain text or is not waiting. */
   question?: FleetQuestion | null;
   startup_recovered?: boolean;
@@ -423,6 +440,8 @@ export interface FleetProjectRequest {
   serial?: boolean;
   /** Pull requests are merged without waiting for their checks. */
   skip_merge_checks?: boolean;
+  /** An issue is closed once its task is merged and every other condition for closing holds. */
+  issue_auto_close?: boolean;
   /** Empty returns the project to the fleet's default. */
   issue_language?: string;
   budget?: FleetProjectBudget;

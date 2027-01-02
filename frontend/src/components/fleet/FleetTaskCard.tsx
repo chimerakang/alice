@@ -6,6 +6,7 @@ import { Clock, Coins, GitPullRequest, Search, Ship } from "lucide-react";
 import StatusBadge from "@/components/StatusBadge";
 import FleetActions from "@/components/fleet/FleetActions";
 import FleetDependencyWait from "@/components/fleet/FleetDependencyWait";
+import FleetIssueOpen from "@/components/fleet/FleetIssueOpen";
 import LivenessDot from "@/components/fleet/LivenessDot";
 import { costUnpriced, firstLine, formatCost, formatDuration, formatTokenTotal, livenessStyle, statusLabelKey, statusTone, taskElapsedMs, waitingOnLabel } from "@/lib/fleet";
 import { useNow } from "@/hooks/useNow";
@@ -90,6 +91,7 @@ export default function FleetTaskCard({ task, showProject = true }: { task: Flee
           <FleetActions task={task} compact />
         </div>
       )}
+      <FleetIssueOpen taskId={task.id} issue={task.issue_number} open={task.issue_open} compact className="border-t border-gray-800 px-3 py-2" />
     </div>
   );
 }
