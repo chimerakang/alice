@@ -861,6 +861,12 @@
       "not_registered": "PR #{{number}} was not merged: it has just changed and GitHub has not registered any checks yet. The task is unchanged; try again in about {{seconds}} seconds.",
       "unreadable": "PR #{{number}} was not merged: the state of its checks could not be read from GitHub, so it is not known whether they passed. The task is unchanged; try again later. If this keeps happening, check the network and the gh login."
     },
+    "merge_waiver": {
+      "stale": "Not merged: the change or its verification evidence moved on after it was waved through, so that decision no longer applies. The task goes back to review; check it again before deciding.",
+      "pr_state": "PR #{{number}} was not merged: it is {{got}}, not open. The task is unchanged.",
+      "pr_target": "PR #{{number}} was not merged: it goes to {{got}}, but the task targets {{want}}. The task is unchanged; correct the target branch on GitHub first.",
+      "pr_head": "PR #{{number}} was not merged: it is at commit {{got}}, not at {{want}}, which was waved through. The task is unchanged; check what the PR holds first."
+    },
     "unavailable": {
       "disabled_title": "The fleet is not enabled",
       "disabled_body": "Set enabled to true in the fleet block of config.json and restart Alice; every project's tasks will then show here.",
@@ -1226,7 +1232,7 @@
       "serial_help": "When on, no queued ship task of this project starts while one is in review or needs a decision; it goes on once that one is approved, cancelled or discarded. Scouts are not affected. A task left waiting holds the whole project.",
       "serial_direct_pr": "Note: in direct-pr mode a task is done once its pull request is open, so the next one starts before the merge; turn on direct_pr_done_on_merge to wait for it.",
       "skip_merge_checks": "Allow merging without waiting for pull request checks (CI)",
-      "skip_merge_checks_help": "Off by default: a pull request is not merged while its checks are running, have failed or cannot be read. When on, merging and approving from the dashboard and Telegram no longer look at the checks, so a change that fails CI goes straight into the target branch. Automatic delivery is not affected.",
+      "skip_merge_checks_help": "Off by default: a pull request is not merged while its checks are running, have failed or cannot be read. When on, merging and approving from the dashboard and Telegram no longer look at the checks, so a change that fails CI goes straight into the target branch. Automatic delivery is not affected, and a task you waved past the AI review still needs CI to pass.",
       "issue_auto_close": "Close the issue automatically after merging",
       "issue_auto_close_help": "Off by default: approving a merge does not mean agreeing to close the issue. When on, an issue is closed once its task is merged, its checks passed, every item is done and no related task is unfinished. Tasks merged earlier are covered too. Turning it off again does not reopen closed issues.",
       "issue_language": "Issue comment language",
@@ -1516,6 +1522,11 @@
         "not_yet": "Not approved yet"
       },
       "outdated": "This is the result of review round {{n}}. It does not cover later changes or verification.",
+      "waiver": {
+        "title": "Waved through",
+        "current": "{{actor}} waved version {{head}} through at {{time}}. The AI review did not pass this version and will not hand it back again; the acceptance items, CI and the merge are still required.",
+        "superseded": "Version {{head}} was waved through at {{time}}. The change or its evidence has moved on since, so that decision no longer applies."
+      },
       "round": "Review round {{n}}",
       "findings_count": "{{n}} finding(s)",
       "version": "Reviewed version",

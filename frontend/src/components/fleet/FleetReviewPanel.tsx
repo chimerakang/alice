@@ -220,6 +220,14 @@ export default function FleetReviewPanel({ task, delivery, latestAttempt }: Prop
             {t(state === "none" ? (view.enabled ? "fleet.review.hint.none_enabled" : "fleet.review.hint.none_disabled") : state === "awaiting_ci" && last?.ci?.after_pass ? "fleet.review.hint.awaiting_ci_after_pass" : `fleet.review.hint.${state}`)}
           </p>
           {reason && <p className="break-words text-xs text-warning" data-testid="review-reason">{t("fleet.review.handed_over", { reason })}</p>}
+          {view.waiver && (
+            <p className="break-words text-xs text-warning" data-testid="review-waiver" data-superseded={!!view.waiver.superseded_at}>
+              <span className="font-semibold">{t("fleet.review.waiver.title")}: </span>
+              {t(view.waiver.superseded_at ? "fleet.review.waiver.superseded" : "fleet.review.waiver.current", {
+                actor: view.waiver.actor, head: view.waiver.head_sha.slice(0, 8), time: new Date(view.waiver.at).toLocaleString([], { hour12: false }),
+              })}
+            </p>
+          )}
           {last && reviewOutdated(view, task, latestAttempt) && (
             <p className="text-xs text-warning" data-testid="review-outdated">{t("fleet.review.outdated", { n: last.round })}</p>
           )}

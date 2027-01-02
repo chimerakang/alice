@@ -43,6 +43,9 @@ import (
 //     snapshot that moved, spent rounds or budget, no progress: the task is
 //     handed to the owner (needs_decision) with the reason.
 //
+// An owner who then waves the task through has the last word until the
+// change moves; see fleet_review_waiver.go.
+//
 // Rounds are rows of fleet_reviews. A rework is claimed in that table
 // before it is started, so a restart never sends the same findings back
 // twice, and a round that was running when the process stopped is closed
@@ -113,6 +116,7 @@ const (
 	fleetReviewRecordTimeout      = 30 * time.Second
 	fleetReviewReasonPrefix       = "AI review: "
 	fleetReviewEscalated          = "escalated: "
+	fleetReviewOverruled          = "overruled" // the owner decided without this round
 	fleetReviewOutputTailForStore = 8 * 1024
 )
 
@@ -486,6 +490,8 @@ func newFleetReviewStore(db *sql.DB) (*fleetReviewStore, error) {
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_fleet_reviews_round ON fleet_reviews(task_id, round)`,
 		// At most one running round per task.
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_fleet_reviews_running ON fleet_reviews(task_id) WHERE status = 'running'`,
+		fleetReviewWaiverSchema,
+		fleetReviewWaiverIndex,
 	} {
 		if _, err := db.Exec(stmt); err != nil {
 			return nil, fmt.Errorf("fleet review schema: %w", err)
@@ -840,11 +846,17 @@ func (f *FleetService) reviewSnapshot(ctx context.Context, task fleet.Task, maxD
 		diff, snap.Truncated = diff[:maxDiff], true
 	}
 	snap.Diff = diff
+	err = f.reviewEvidence(ctx, task, &snap)
+	return snap, err
+}
 
-	// The verify evidence: the last round of checks.
+// reviewEvidence fills in the part of a snapshot that is not in git: the
+// verify results and the acceptance criteria, with the agent's report.
+func (f *FleetService) reviewEvidence(ctx context.Context, task fleet.Task, snap *fleetReviewSnapshot) error {
+	// The last round of checks.
 	checks, err := f.Store.ListVerifications(ctx, task.ID)
 	if err != nil {
-		return snap, err
+		return err
 	}
 	for _, c := range checks {
 		if c.Attempt > snap.VerifyAttempt {
@@ -862,7 +874,7 @@ func (f *FleetService) reviewSnapshot(ctx context.Context, task fleet.Task, maxD
 	// The acceptance criteria and the agent's report on them.
 	st, err := f.Acceptance(ctx, task.ID)
 	if err != nil {
-		return snap, err
+		return err
 	}
 	if st.Structured {
 		// External items are done only after approval: no change meets them.
@@ -882,7 +894,7 @@ func (f *FleetService) reviewSnapshot(ctx context.Context, task fleet.Task, maxD
 		Goal    string               `json:"goal"`
 	}{snap.VerifyAttempt, fleetReviewEvidenceChecks(snap.Verifications), snap.Criteria, snap.Reports, task.Goal})
 	snap.EvidenceSHA = fleetSHA256(string(evidence))
-	return snap, nil
+	return nil
 }
 
 // fleetReviewEvidenceChecks drops the fields of a check that do not make
@@ -1131,6 +1143,7 @@ func (s *fleetReviewService) Run(ctx context.Context, bus *fleet.Bus) error {
 			return ctx.Err()
 		case <-ticker.C:
 			s.pollWaiting(ctx)
+			s.pollWaivers(ctx)
 		case ev, ok := <-events:
 			if !ok {
 				return nil
@@ -1196,6 +1209,9 @@ func (s *fleetReviewService) recoverInterrupted(ctx context.Context) {
 		r.Status, r.Error = fleetReviewError, "interrupted: alice stopped while the review was running"
 		if err := s.store.finish(ctx, r); err != nil {
 			log.Printf("[fleet] review recovery of task %s: %v", r.TaskID, err)
+			continue
+		}
+		if s.overruled(ctx, r) {
 			continue
 		}
 		s.escalate(ctx, r, "review round %d was interrupted by a restart; not started again", r.Round)
@@ -1311,9 +1327,20 @@ func (s *fleetReviewService) Process(ctx context.Context, taskID string) error {
 		return s.failBeforeReview(ctx, task, fmt.Sprintf("cannot read the task's snapshot: %v", err))
 	}
 
+	// What the owner waved through stays with the owner. moved is a change
+	// made after they did, which nobody has decided on.
+	waiver, moved, err := s.fleet.standingWaiver(ctx, task, snap)
+	if err != nil {
+		return err
+	}
 	unchanged := last != nil && last.TreeSHA == snap.TreeSHA && last.HeadSHA == snap.HeadSHA && last.EvidenceSHA == snap.EvidenceSHA
+	exhausted := fleetReviewRoundsUsed(rounds) >= limits.MaxRounds || spent >= limits.BudgetUSD
 	waited := false // the latest round's CI wait is over and it passed
 	switch {
+	case waiver != nil && exhausted && unchanged && last.onlyWaited():
+		// No review is left to give the evidence to, and the owner has
+		// decided without it. CI still has to pass before the merge.
+		return s.store.setOutcome(ctx, last.ID, fleetReviewOverruled)
 	case last != nil && last.Status == fleetReviewAwaitingCI && unchanged:
 		ci, err := s.pollCI(ctx, task, project, rounds, snap)
 		if err != nil || ci == nil {
@@ -1326,10 +1353,17 @@ func (s *fleetReviewService) Process(ctx context.Context, taskID string) error {
 			return err
 		}
 	}
+	if waiver != nil && !waited {
+		return nil
+	}
 	if unchanged && !waited {
 		switch {
 		case last.Status == fleetReviewPassed:
 			return nil // already reviewed as it stands
+		case moved && strings.HasPrefix(last.Outcome, fleetReviewEscalated):
+			// The owner decided on another version than this one.
+			s.escalate(ctx, *last, "the change moved after it was waved through, back to what round %d was handed over for", last.Round)
+			return nil
 		case strings.HasPrefix(last.Outcome, fleetReviewEscalated):
 			// Handed to the owner, who sent it back to review_ready: their
 			// decision stands until the change moves.
@@ -1498,6 +1532,9 @@ func (s *fleetReviewService) conclude(ctx context.Context, task fleet.Task, roun
 		"findings": len(round.Findings), "blocking": fleetReviewBlockingCount(round.Findings), "cost_usd": round.CostUSD,
 		"outside_reads_refused": fleetReviewOutsideCount(round.RefusedReads), "instruction_files": len(round.InstructionFiles),
 	})
+	if round.Status != fleetReviewPassed && round.Status != fleetReviewAwaitingCI && s.overruled(recCtx, round) {
+		return s.store.setOutcome(recCtx, round.ID, fleetReviewOverruled)
+	}
 	switch round.Status {
 	case fleetReviewPassed, fleetReviewAwaitingCI:
 		return nil
@@ -1720,6 +1757,9 @@ type fleetReviewView struct {
 	// Result is the latest round's status, or "none".
 	Result  string `json:"result"`
 	Outcome string `json:"outcome,omitempty"`
+	// Waiver is the owner's latest decision to send the task on, while no
+	// round has followed it. It is not a pass.
+	Waiver *fleetReviewWaiver `json:"waiver,omitempty"`
 }
 
 // ReviewView returns a task's review rounds and totals.
@@ -1741,6 +1781,13 @@ func (f *FleetService) ReviewView(ctx context.Context, taskID string) (fleetRevi
 	}
 	if view.Rounds, err = f.Review.store.list(ctx, taskID); err != nil {
 		return view, err
+	}
+	waiver, err := f.Review.store.waiver(ctx, taskID)
+	if err != nil {
+		return view, err
+	}
+	if waiver.latest() {
+		view.Waiver = waiver
 	}
 	for _, r := range view.Rounds {
 		view.CostUSD += r.CostUSD

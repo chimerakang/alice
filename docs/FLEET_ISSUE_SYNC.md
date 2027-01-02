@@ -21,6 +21,24 @@ PR 合併到非預設分支時，GitHub 不會依「Closes #」關閉 issue，�
 
 `issue_open` 是上一次同步的結果。在 GitHub 人工關閉 issue 後，合併 14 天內的任務每隔 `local_push_recheck_minutes` 更新一次；更早的任務在按「關閉 issue」時更新。這個版本之前就已同步、且合併超過 14 天的任務沒有這項紀錄，不顯示原因，但開啟自動關閉後仍會補查。
 
+## PR 在 GitHub 上直接合併（#319）
+
+程式碼：`internal/app/fleet_issue_sync_merged.go`。
+
+任務停在 `review_ready` 或 `needs_decision` 時，PR 可能已由有權限的人在 GitHub 合併。Fleet 確認以下全部成立，才把任務記為 `done`：
+
+- 任務紀錄的那個 PR 狀態為已合併。
+- PR 來自任務的分支，合併到任務的目標分支。
+- PR 的 head 就是任務分支的 head，或 PR 包含該 commit（例如合併前按過「Update branch」）。
+
+任一項不成立或讀不到時，任務維持原狀。過程不會 push、開 PR 或重跑任務。
+
+- **驗收項目**：不會代為核准，已有的決定全部保留。issue 同步在項目全部核准，或 issue 已由人關閉時完成任務。`reconcile.applied` 事件記錄 base、head、merge commit 與尚未核准的項目。
+- **時機**：`review_ready` 每次同步都查；`needs_decision` 約每 10 分鐘查一次。按「同步 issue」（`POST /api/fleet/tasks/{id}/sync-issue`）會立即查。
+- **Reconciler**：`reconcile_interval_minutes` 的定期對帳使用同一套 PR、分支、head 與驗收項目規則：issue 仍開啟且有項目未核准，或 issue 讀不到時，不會完成任務，也不會關閉 issue。
+- 已合併的任務停在 `needs_decision` 時，不再提供「重試」與「略過自動驗證，送審」。
+- issue 是否關閉仍依上面的規則。
+
 ## local-only 任務的推送
 
 local-only 任務核准後只快轉本機的目標分支。專案有設定 remote 時，`FleetIssueSync` 會再確認這個變更是否已推送，並更新 issue 留言。

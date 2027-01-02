@@ -31,6 +31,9 @@ type fakeIssueHost struct {
 	failRemote   error
 }
 
+// fakeLocalCommit is the head of every task branch.
+const fakeLocalCommit = "abcdef1234567890"
+
 func newFakeIssueHost() *fakeIssueHost {
 	return &fakeIssueHost{issues: map[int]*ghissue.IssueContext{}, comments: map[string]string{}, prs: map[int]FleetPullRequest{}, pushed: map[string]bool{}}
 }
@@ -83,7 +86,7 @@ func (h *fakeIssueHost) PullRequest(_ context.Context, _ string, n int) (FleetPu
 }
 
 func (h *fakeIssueHost) LocalCommit(context.Context, string, string) (string, string, error) {
-	return "abcdef1234567890", "local change", nil
+	return fakeLocalCommit, "local change", nil
 }
 
 func (h *fakeIssueHost) RemoteContains(_ context.Context, _, remote, branch, commit string) (bool, error) {
@@ -159,7 +162,8 @@ func (e *issueSyncEnv) task(issue int, mode fleet.TrustMode, passed *bool, statu
 func (e *issueSyncEnv) setPR(task fleet.Task, n int, state string) {
 	e.t.Helper()
 	_ = e.svc.Store.SetPullRequest(context.Background(), task.ID, "https://github.com/o/r/pull/9", n)
-	e.host.prs[n] = FleetPullRequest{State: state, Title: "the change", BaseBranch: "main", MergeCommit: "0123456789abcdef", Files: []string{"b.go", "a.go"}}
+	e.host.prs[n] = FleetPullRequest{State: state, Title: "the change", BaseBranch: "main", MergeCommit: "0123456789abcdef", Files: []string{"b.go", "a.go"},
+		HeadBranch: task.Branch, HeadSHA: fakeLocalCommit}
 }
 
 func (e *issueSyncEnv) tick(texts ...string) {

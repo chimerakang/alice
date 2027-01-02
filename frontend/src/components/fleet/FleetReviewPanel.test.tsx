@@ -88,6 +88,20 @@ describe("task AI review", () => {
     expect(container.textContent).toContain("這個專案沒有開啟獨立 AI 審查");
   });
 
+  it("shows the owner's decision without calling it a pass", async () => {
+    const waiver = { actor: "42", at: "2027-01-02T13:26:56Z", base_sha: "a", head_sha: "f5ad0b5cb83a", tree_sha: "t", evidence_sha256: "e", dirty: false, round: 1 };
+    const rounds = [round({ outcome: "escalated: review rounds used up (3 of 3) without a pass" })];
+    const get = vi.spyOn(fleetApi, "getTaskReviews").mockResolvedValue(view(rounds, { waiver }));
+    await render(task(), delivery);
+    expect(q("review-result")!.textContent).toBe("需人工處理");
+    expect(q("review-waiver")!.textContent).toContain("f5ad0b5c");
+    expect(q("review-waiver")!.textContent).toContain("AI 審查沒有通過這個版本");
+    expect(q("review-human")!.textContent).toBe("驗收項目尚未全部核准（1/2）");
+    get.mockResolvedValue(view(rounds, { waiver: { ...waiver, superseded_at: "2027-01-02T14:00:00Z" } }));
+    await render(task({ updated_at: "2" }), delivery);
+    expect(q("review-waiver")!.textContent).toContain("不再適用");
+  });
+
   it("drops a known pass when it can no longer be read, and retries", async () => {
     const get = vi.spyOn(fleetApi, "getTaskReviews").mockResolvedValue(view([round({ status: "passed" })]));
     await render();

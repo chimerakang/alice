@@ -74,6 +74,10 @@ type FleetPullRequest struct {
 	BaseBranch  string
 	MergeCommit string
 	Files       []string
+	HeadBranch  string
+	HeadSHA     string
+	// Commits are the commits the pull request brings in.
+	Commits []string
 }
 
 // Merged reports whether the pull request has been merged.
@@ -871,6 +875,9 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 		in.Stage = issueStageWorking
 	case fleet.StatusNeedsDecision, fleet.StatusFailed:
 		in.Stage = issueStageProblem
+		if task.Status == fleet.StatusNeedsDecision && task.PRNumber > 0 {
+			s.resolveMergedOutside(ctx, &in)
+		}
 	case fleet.StatusReviewReady:
 		in.Stage = issueStageReview
 		if task.PRNumber > 0 {
@@ -910,21 +917,7 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 	}
 	if in.Stage == issueStageMerged || in.Stage == issueStagePushed || in.Stage == issueStageEvidenceComplete {
 		in.Siblings = s.siblings(ctx, task)
-		if s.Acceptance != nil {
-			state, err := s.Acceptance(ctx, task.ID)
-			if err != nil {
-				in.Acceptance = &acceptGate{Code: "unreadable", Message: in.t("fleet_issue_gate_unreadable")}
-			} else if state.Structured {
-				gate := evaluateAcceptGate(state, true)
-				if gate.OK && in.Issue != nil && !issueCriteriaCovered(state, in.Issue) {
-					gate = acceptGate{Code: "criteria_changed", Message: in.t("fleet_issue_gate_criteria_changed")}
-					if onlyExternalUncovered(state, in.Issue) {
-						gate = acceptGate{Code: "external_pending", Message: in.t("fleet_issue_gate_external_pending")}
-					}
-				}
-				in.Acceptance = &gate
-			}
-		}
+		in.Acceptance = s.landedGate(ctx, in)
 	}
 
 	if in.Stage == issueStageReport && s.Acceptance != nil {
@@ -944,9 +937,8 @@ func (s *FleetIssueSync) sync(ctx context.Context, task fleet.Task, project flee
 				return nil, err
 			}
 		}
-		if in.Stage == issueStageMerged && task.Status == fleet.StatusReviewReady &&
-			(in.Acceptance == nil || in.Acceptance.OK) {
-			updated, err := s.Store.Transition(ctx, task.ID, fleet.StatusDone, "PR merged on GitHub")
+		if in.Stage == issueStageMerged && waitingOnOwner(task) && in.mayFinishMerged() {
+			updated, err := s.finishMergedOutside(ctx, in)
 			if err != nil {
 				return nil, err
 			}
@@ -1058,7 +1050,7 @@ func settledStage(in issueSyncInput, d closeDecision) bool {
 	case issueStageProblem, issueStagePRClosed, issueStageCancelled, issueStageReport:
 		return true
 	case issueStageMerged, issueStagePushed, issueStageEvidenceComplete:
-		return in.Task.Status != fleet.StatusReviewReady && (d.Close || d.AlreadyClosed || (!in.Authorized && in.Issue != nil))
+		return !waitingOnOwner(in.Task) && (d.Close || d.AlreadyClosed || (!in.Authorized && in.Issue != nil))
 	}
 	return false
 }
@@ -1128,6 +1120,14 @@ func (s *FleetIssueSync) resolvePR(ctx context.Context, in *issueSyncInput) {
 			in.PRError = in.t("fleet_issue_pr_wrong_target", "merged", pr.BaseBranch, "target", target)
 		default:
 			in.Stage = issueStageMerged
+			// A finished task was checked when it landed, and its branch may
+			// be gone by now.
+			if waitingOnOwner(task) {
+				if err := s.checkMergedHead(ctx, task, project, pr); err != nil {
+					in.Stage = issueStageUnconfirmed
+					in.PRError = in.t("fleet_issue_pr_wrong_head", "error", err.Error())
+				}
+			}
 		}
 	case strings.EqualFold(pr.State, "OPEN"):
 		in.Stage = issueStagePRReady

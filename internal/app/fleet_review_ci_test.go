@@ -29,6 +29,7 @@ type fakeCIHost struct {
 	runs          []fleetCIRun // replaces the "ubuntu" run when set; HeadSHA defaults to the head
 	workflows     []fleetCIRun
 	updated       time.Time // the pull request's last change
+	required      []string  // what GitHub requires on the target branch
 }
 
 func (h *fakeCIHost) head(dir string) string {
@@ -113,6 +114,12 @@ func (h *fakeCIHost) WorkflowRuns(_ context.Context, _, _, sha string) ([]fleetC
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return fakeRunsAt(h.workflows, sha), nil
+}
+
+func (h *fakeCIHost) RequiredChecks(context.Context, string, string, string) ([]string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.required, nil
 }
 
 func fakeRunsAt(runs []fleetCIRun, sha string) []fleetCIRun {

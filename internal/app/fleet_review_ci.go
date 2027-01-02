@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -155,6 +156,8 @@ type fleetReviewCIHost interface {
 	// do not: jobs that only start after others, and a run held for approval.
 	WorkflowRuns(ctx context.Context, dir, repo, sha string) ([]fleetCIRun, error)
 	Job(ctx context.Context, dir, repo string, id int64) ([]fleetCIStep, string, error)
+	// RequiredChecks are the names GitHub itself requires to merge into branch.
+	RequiredChecks(ctx context.Context, dir, repo, branch string) ([]string, error)
 }
 
 // ghReviewCIHost is the host backed by the gh and git CLIs.
@@ -309,6 +312,30 @@ func (ghReviewCIHost) Job(ctx context.Context, dir, repo string, id int64) ([]fl
 		return steps, "", err
 	}
 	return steps, string(logs), nil
+}
+
+// RequiredChecks reads branch protection and the rulesets that apply. Neither
+// needs more than read access.
+func (ghReviewCIHost) RequiredChecks(ctx context.Context, dir, repo, branch string) ([]string, error) {
+	type check struct {
+		Name string `json:"name"`
+	}
+	at := url.PathEscape(branch)
+	checks, err := ghAPIList[check](ctx, dir, "repos/"+repo+"/branches/"+at, ".protection.required_status_checks.contexts[]? | {name: .}")
+	if err != nil {
+		return nil, err
+	}
+	rules, err := ghAPIList[check](ctx, dir, "repos/"+repo+"/rules/branches/"+at+"?per_page=100",
+		`.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | {name: .context}`)
+	// A private repository on a plan without rulesets has none to read.
+	if err != nil && !strings.Contains(err.Error(), "Upgrade to GitHub") {
+		return nil, err
+	}
+	var names []string
+	for _, c := range append(checks, rules...) {
+		names = append(names, c.Name)
+	}
+	return names, nil
 }
 
 // fleetCIPermissionError reports an error that waiting will not cure.

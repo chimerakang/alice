@@ -861,6 +861,12 @@
       "not_registered": "PR #{{number}} 尚未合併：PR 剛有更新，GitHub 還沒有登記任何檢查。任務狀態不變，請約 {{seconds}} 秒後再試一次。",
       "unreadable": "PR #{{number}} 尚未合併：目前讀不到 GitHub 的檢查狀態，無法確認檢查是否通過。任務狀態不變，請稍後再試；若持續發生，請確認網路與 gh 的登入狀態。"
     },
+    "merge_waiver": {
+      "stale": "尚未合併：人工放行之後，變更或驗證證據又有更新，先前的放行不再適用。任務會回到審查流程，請重新確認後再決定。",
+      "pr_state": "PR #{{number}} 尚未合併：PR 目前的狀態是 {{got}}，不是開啟中。任務狀態不變。",
+      "pr_target": "PR #{{number}} 尚未合併：PR 的目標分支是 {{got}}，任務的目標分支是 {{want}}。任務狀態不變，請先在 GitHub 修正目標分支。",
+      "pr_head": "PR #{{number}} 尚未合併：PR 目前的提交是 {{got}}，不是人工放行的 {{want}}。任務狀態不變，請先確認 PR 的內容。"
+    },
     "unavailable": {
       "disabled_title": "Fleet 尚未啟用",
       "disabled_body": "在 config.json 的 fleet 區塊把 enabled 設為 true 並重新啟動 Alice，這裡就會顯示所有專案的任務。",
@@ -1225,7 +1231,7 @@
       "serial_help": "開啟後，這個專案只要有交付任務在待審核或待決策，排隊中的交付任務就不會開工，核准、取消或捨棄前一件後才繼續。調查任務不受影響。擱著不處理的任務會擋住整個專案。",
       "serial_direct_pr": "注意：direct-pr 模式下 PR 一開任務就算完成，下一件會在 PR 合併前開工；要等到合併，需另外開啟 direct_pr_done_on_merge。",
       "skip_merge_checks": "不等 PR 檢查（CI）通過就允許合併",
-      "skip_merge_checks_help": "預設關閉：檢查還在跑、失敗或讀不到時，不會合併 PR。開啟後，dashboard 與 Telegram 的合併與核准都不再查看檢查，CI 失敗的變更也會直接進入目標分支。自動交付不受此設定影響。",
+      "skip_merge_checks_help": "預設關閉：檢查還在跑、失敗或讀不到時，不會合併 PR。開啟後，dashboard 與 Telegram 的合併與核准都不再查看檢查，CI 失敗的變更也會直接進入目標分支。自動交付不受此設定影響；人工放行略過 AI 審查的任務仍須通過 CI。",
       "issue_auto_close": "合併後自動關閉 issue",
       "issue_auto_close_help": "預設關閉：核准合併不等於同意關閉 issue。開啟後，任務合併、驗收通過、項目全部完成且沒有未完成的關聯任務時，會自動關閉 issue，先前合併的任務也會補關。再關掉此設定不會重開已關閉的 issue。",
       "issue_language": "Issue 留言語言",
@@ -1515,6 +1521,11 @@
         "not_yet": "尚未核准"
       },
       "outdated": "以上是第 {{n}} 輪審查時的結果，不涵蓋之後的變更或驗收。",
+      "waiver": {
+        "title": "人工放行",
+        "current": "{{time}} 由 {{actor}} 放行版本 {{head}}。AI 審查沒有通過這個版本，也不會再自動打回；驗收項目、CI 與合併仍需逐一完成。",
+        "superseded": "{{time}} 放行的是版本 {{head}}，之後變更或證據已更新，這次放行不再適用。"
+      },
       "round": "第 {{n}} 輪審查",
       "findings_count": "{{n}} 個問題",
       "version": "審查版本",

@@ -783,8 +783,10 @@ func (f *FleetService) storeNoChanges(task fleet.Task, nothing, complete bool) {
 // Pass sends a blocked task to review without its automatic verification.
 // It approves no item. A task that changed nothing has nothing to deliver, so
 // it goes straight to review rather than into a delivery that refuses it.
-func (f *FleetService) Pass(ctx context.Context, actor fleet.Actor, taskID string) (fleet.Task, error) {
-	task, err := f.Store.GetTask(ctx, taskID)
+// The AI review keeps its hands off what was passed until it changes; see
+// fleet_review_waiver.go. The dashboard and Telegram both come through here.
+func (f *FleetService) Pass(ctx context.Context, actor fleet.Actor, taskID string) (task fleet.Task, err error) {
+	task, err = f.Store.GetTask(ctx, taskID)
 	if err != nil {
 		return task, err
 	}
@@ -792,6 +794,12 @@ func (f *FleetService) Pass(ctx context.Context, actor fleet.Actor, taskID strin
 	if err != nil {
 		return task, err
 	}
+	waiver, err := f.waiveReview(ctx, actor, task)
+	if err != nil {
+		f.auditAction(ctx, actor, fleet.CmdPass, task, taskID, "", err)
+		return task, err
+	}
+	defer func() { f.settleWaiver(ctx, waiver, actor, taskID, err) }()
 	if st.Structured && task.Status == fleet.StatusNeedsDecision && f.noChanges(ctx, task) {
 		task, err = f.Store.Transition(ctx, taskID, fleet.StatusReviewReady,
 			"waved through by "+actor.ID+": no file changes, evidence only")
@@ -800,7 +808,8 @@ func (f *FleetService) Pass(ctx context.Context, actor fleet.Actor, taskID strin
 		}
 		return task, err
 	}
-	return f.Commander.Pass(ctx, actor, taskID)
+	task, err = f.Commander.Pass(ctx, actor, taskID)
+	return task, err
 }
 
 // CheckClose applies the closing rule to a task.
@@ -838,6 +847,14 @@ func (f *FleetService) Approve(ctx context.Context, actor fleet.Actor, taskID st
 	}
 	task, err := f.Store.GetTask(ctx, taskID)
 	if err != nil {
+		return task, err
+	}
+	if ctx, err = f.pinWaivedLanding(ctx, task); err != nil {
+		command := fleet.CmdApprove
+		if merge {
+			command = fleet.CmdMerge
+		}
+		f.auditAction(ctx, actor, command, task, taskID, "", err)
 		return task, err
 	}
 	if evidenceOnly && task.Status == fleet.StatusReviewReady && !task.TrustMode.NeedsRemote() {

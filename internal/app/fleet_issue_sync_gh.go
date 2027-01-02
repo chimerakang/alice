@@ -81,15 +81,20 @@ func (ghFleetIssueHost) UpsertComment(ctx context.Context, dir string, number in
 
 func (ghFleetIssueHost) PullRequest(ctx context.Context, dir string, number int) (FleetPullRequest, error) {
 	out, err := ghFleetRun(ctx, dir, "gh", "pr", "view", strconv.Itoa(number),
-		"--json", "state,title,url,baseRefName,mergeCommit,files")
+		"--json", "state,title,url,baseRefName,headRefName,headRefOid,mergeCommit,files,commits",
+		// Commit messages and authors could overrun the output limit.
+		"--jq", ".commits |= map(.oid)")
 	if err != nil {
 		return FleetPullRequest{}, err
 	}
 	var raw struct {
-		State       string `json:"state"`
-		Title       string `json:"title"`
-		URL         string `json:"url"`
-		BaseRefName string `json:"baseRefName"`
+		State       string   `json:"state"`
+		Title       string   `json:"title"`
+		URL         string   `json:"url"`
+		BaseRefName string   `json:"baseRefName"`
+		HeadRefName string   `json:"headRefName"`
+		HeadRefOID  string   `json:"headRefOid"`
+		Commits     []string `json:"commits"`
 		MergeCommit struct {
 			OID string `json:"oid"`
 		} `json:"mergeCommit"`
@@ -100,7 +105,8 @@ func (ghFleetIssueHost) PullRequest(ctx context.Context, dir string, number int)
 	if err := json.Unmarshal(out, &raw); err != nil {
 		return FleetPullRequest{}, fmt.Errorf("parse pr view: %w", err)
 	}
-	pr := FleetPullRequest{State: raw.State, Title: raw.Title, URL: raw.URL, BaseBranch: raw.BaseRefName, MergeCommit: raw.MergeCommit.OID}
+	pr := FleetPullRequest{State: raw.State, Title: raw.Title, URL: raw.URL, BaseBranch: raw.BaseRefName, MergeCommit: raw.MergeCommit.OID,
+		HeadBranch: raw.HeadRefName, HeadSHA: raw.HeadRefOID, Commits: raw.Commits}
 	for _, f := range raw.Files {
 		pr.Files = append(pr.Files, f.Path)
 	}

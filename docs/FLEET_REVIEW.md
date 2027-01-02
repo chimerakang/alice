@@ -6,7 +6,8 @@ Ship 任務在本機驗證通過後，由一個**全新、唯讀**的審查會�
 程式碼：`internal/app/fleet_review.go`（流程、快照、資料表、契約）、`internal/app/fleet_review_settings.go`（專案設定）、
 `internal/app/fleet_review_claude.go`（Claude CLI 審查會話）、`internal/app/fleet_review_scope.go`（可讀範圍）、
 `internal/app/web_fleet_review.go`（API）。測試：`internal/app/fleet_review_test.go`、`internal/app/fleet_review_settings_test.go`、
-`internal/app/fleet_review_scope_test.go`、`internal/app/fleet_review_ci_test.go`、`internal/app/fleet_review_ci_pass_test.go`。
+`internal/app/fleet_review_scope_test.go`、`internal/app/fleet_review_ci_test.go`、`internal/app/fleet_review_ci_pass_test.go`、
+`internal/app/fleet_review_waiver_test.go`。
 
 ## 啟用（逐專案，預設關閉）
 
@@ -221,6 +222,33 @@ go test ./internal/app -run TestFleetReviewScopeWithRealCLI -v
 
 轉交人工後，擁有者若把任務放回 `review_ready` 且變更未改動，系統尊重擁有者的決定，不會重審或退修。
 
+## 人工放行 (#319)
+
+程式碼：`internal/app/fleet_review_waiver.go`。測試：`internal/app/fleet_review_waiver_test.go`。
+
+任務在 `needs_decision` 時，擁有者按「略過自動驗證，送審」（`POST /api/fleet/tasks/{id}/pass` 或 Telegram 按鈕，兩者共用 `FleetService.Pass`），
+系統會在任務移動**之前**把決策寫入 `fleet_review_waivers`：操作者、時間、base、head、tree、evidence SHA，以及當時最新的輪次。
+
+- **效力**：head、tree、evidence 都沒變時，AI 審查不會重審，也不會因輪數、預算或缺少驗證結果把任務打回。重啟、輪詢與重複事件都一樣。
+  放行時仍在執行的審查，結果只留紀錄（`outcome: overruled`），不退修也不轉交。
+- **不是通過**：不新增或修改任何審查輪次，`FleetReviewPassed` 仍為 `false`，自動合併不會採用。驗收項目不會自動核准，仍需逐項決定後才能核准或合併。
+- **失效**：head、tree 或 evidence 任一改變，舊決策就標記 `superseded_at`，之後改回原狀也不恢復。輪詢（`ci_poll_seconds`）發現後回到一般流程：還有額度就重審，沒有就轉交人工。
+  例外：放行時有未提交變更，而交付步驟把同一個 tree 直接提交在原 head 之上，視為同一份變更。
+  重新驗證、agent 的新回報或人工補登的證據都會改變 evidence；單純核准驗收項目不會。
+  若交付步驟依 `deliver_exclude` 還原了放行時的未提交檔案，tree 也會改變，需再放行一次。
+- **合併前核對**：已放行的任務核准或合併時，PR 必須是開啟中、目標分支等於任務的目標分支，且 head 等於放行的 head。合併指令以 `--match-head-commit` 固定該 head，不使用 admin 或 auto。
+  不符時回 409，任務不變：`waiver_stale`、`waiver_pr_state`、`waiver_pr_target`、`waiver_pr_head`。
+- **CI**：放行只回答 AI 審查，不等於 CI 放行。合併前一律讀取放行的那個 head 的檢查，**專案開啟 `skip_merge_checks` 也一樣**；該設定本身不會被更改，其他任務照舊。
+  - 該 head 上出現的檢查都要通過；skipped、neutral 視同通過，與 GitHub 相同。
+  - `auto_delivery_required_checks` 列出的檢查必須真的成功，skipped 不算。
+  - 目標分支在 GitHub 上的必要檢查（分支保護與 ruleset）必須出現。
+  - 執行中或缺少必要檢查回 `checks_pending`，失敗或等待人工處理回 `checks_failed`，任何一項讀不到回 `checks_unreadable`。
+  - 該 head 完全沒有檢查、也沒有任何必要檢查時，先等緩衝時間（`checks_not_registered`），之後視為專案沒有 CI，可以合併。
+  - 放行後才關閉專案的 AI 審查，只要放行仍有效，以上照樣適用。
+- **等待 CI 的輪次**：額度還沒用完時，`pass` 維持原本的意思，重新查詢 CI，逾時或失敗仍會轉交或退修。額度已用完時不再等待證據，由合併前檢查把關。
+
+`GET /api/fleet/tasks/{id}/reviews` 的 `waiver` 是目前的放行紀錄，dashboard 的審查區會顯示；時間軸有 `review.waived` 事件。
+
 ## 等待 CI 證據 (#315)
 
 程式碼：`internal/app/fleet_review_ci.go`。測試：`internal/app/fleet_review_ci_test.go`。
@@ -315,7 +343,7 @@ reviewer 回覆 `pass` 後，是否要等 CI 由 Fleet 依 GitHub 上實際存�
   - 是否啟用、每輪的狀態、判定、findings、checks、錯誤、後續處理（outcome）、花費與 token、base/head/tree、是否含未提交變更。
   - 總花費，以及該專案目前生效的輪數上限、預算與可讀目錄。
 - 任務時間軸中，每輪審查會記一筆 `review.result` 事件（Fleet events / WebSocket `fleet.review.result`）。
-- 資料表：`fleet_reviews`。
+- 資料表：`fleet_reviews`、`fleet_review_waivers`。
 
 ## 與 #241 的契約
 
