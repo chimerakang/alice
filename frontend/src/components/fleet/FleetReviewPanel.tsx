@@ -5,7 +5,7 @@ import CollapsiblePanel from "@/components/CollapsiblePanel";
 import StatusBadge from "@/components/StatusBadge";
 import { fleetApi } from "@/lib/fleetApi";
 import { formatCost } from "@/lib/fleet";
-import { escalationReason, humanApproval, reviewOutdated, reviewState, roundState, type ReviewState } from "@/lib/fleetReview";
+import { ciChecks, escalationReason, humanApproval, reviewOutdated, reviewState, roundState, type ReviewState } from "@/lib/fleetReview";
 import type { FleetDelivery, FleetReviewCI, FleetReviewRound, FleetTask, FleetTaskReviews } from "@/types/fleet";
 
 /** A round starts without the task itself changing, so a waiting task is asked about. */
@@ -16,31 +16,28 @@ const TONE: Record<ReviewState, Tone> = {
   none: "neutral", running: "info", awaiting_ci: "info", rework: "warning", passed: "success", needs_human: "warning", error: "error",
 };
 const SEVERITY: Record<string, Tone> = { blocker: "error", major: "error", minor: "warning", nit: "neutral" };
-const CI_TONE: Record<string, Tone> = { passed: "success", failed: "error", pending: "info" };
+const CI_TONE: Record<string, Tone> = { passed: "success", failed: "error", pending: "info", skipped: "neutral" };
 const CHECK: Record<string, Tone> = { met: "success", not_met: "error", unclear: "warning" };
 
 /** The checks a round waits for, or waited for, with their links. */
 function CIWait({ ci }: { ci: FleetReviewCI }) {
   const { t } = useTranslation();
-  const seen = new Map((ci.checks ?? []).map((c) => [c.name, c]));
   return (
     <div className="space-y-1 text-xs text-gray-400" data-testid="review-ci" data-state={ci.state}>
       <h4 className="font-semibold">{t("fleet.review.ci.title")}</h4>
       <ul className="space-y-1">
-        {ci.required.map((r) => {
-          const c = seen.get(r.check);
-          const url = c?.url || ci.pr_url;
-          const state = c?.state ?? "pending";
+        {ciChecks(ci).map((c) => {
+          const url = c.url || ci.pr_url;
           return (
-            <li key={r.check} className="flex flex-wrap items-center gap-2" data-testid="review-ci-check">
-              <StatusBadge size="sm" variant={CI_TONE[state] ?? "warning"}>{t(`fleet.review.ci.state.${state}`, { defaultValue: state })}</StatusBadge>
+            <li key={c.name} className="flex flex-wrap items-center gap-2" data-testid="review-ci-check">
+              <StatusBadge size="sm" variant={CI_TONE[c.state] ?? "warning"}>{t(`fleet.review.ci.state.${c.state}`, { defaultValue: c.state })}</StatusBadge>
               {url ? (
-                <a href={url} target="_blank" rel="noreferrer" className="break-all underline hover:text-gray-200">{r.check}</a>
+                <a href={url} target="_blank" rel="noreferrer" className="break-all underline hover:text-gray-200">{c.name}</a>
               ) : (
-                <code className="break-all">{r.check}</code>
+                <code className="break-all">{c.name}</code>
               )}
-              {!!c?.duration_seconds && <span className="tabular-nums">{t("fleet.review.ci.seconds", { n: c.duration_seconds })}</span>}
-              {!!c?.missing_tests?.length && <span className="break-all">{t("fleet.review.ci.missing_tests", { tests: c.missing_tests.join(", ") })}</span>}
+              {!!c.duration_seconds && <span className="tabular-nums">{t("fleet.review.ci.seconds", { n: c.duration_seconds })}</span>}
+              {!!c.missing_tests?.length && <span className="break-all">{t("fleet.review.ci.missing_tests", { tests: c.missing_tests.join(", ") })}</span>}
             </li>
           );
         })}
@@ -220,7 +217,7 @@ export default function FleetReviewPanel({ task, delivery, latestAttempt }: Prop
       {view && (
         <>
           <p className="text-xs text-gray-500">
-            {t(state === "none" ? (view.enabled ? "fleet.review.hint.none_enabled" : "fleet.review.hint.none_disabled") : `fleet.review.hint.${state}`)}
+            {t(state === "none" ? (view.enabled ? "fleet.review.hint.none_enabled" : "fleet.review.hint.none_disabled") : state === "awaiting_ci" && last?.ci?.after_pass ? "fleet.review.hint.awaiting_ci_after_pass" : `fleet.review.hint.${state}`)}
           </p>
           {reason && <p className="break-words text-xs text-warning" data-testid="review-reason">{t("fleet.review.handed_over", { reason })}</p>}
           {last && reviewOutdated(view, task, latestAttempt) && (

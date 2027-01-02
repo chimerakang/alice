@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +30,13 @@ import (
 // The wait lives in the round's row, so a restart carries on where it was.
 // Rounds that only waited do not count against max_rounds; their cost still
 // counts against the budget.
+//
+// A pass waits as well (issue #316): when the task has a pull request, the
+// round is kept as awaiting_ci with after_pass set until every check GitHub
+// has on the reviewed head is over. Which checks count is read from GitHub,
+// not asked of the reviewer. They all being fine makes the round passed,
+// without another review; a failure goes back as above. A pull request that
+// still has no checks after the grace period of #305 has no CI.
 
 // States of one CI wait.
 const (
@@ -48,6 +56,8 @@ const (
 	fleetCICheckNotPassed   = "not_passed" // skipped, cancelled, stale, neutral
 	fleetCICheckTestMissing = "test_missing"
 	fleetCICheckNeedsAction = "action_required"
+	// Skipped or neutral, where nobody named the check: nothing to wait for.
+	fleetCICheckSkipped = "skipped"
 )
 
 // Outcomes of an awaiting_ci round that has been left behind.
@@ -99,16 +109,19 @@ type fleetReviewCICheck struct {
 
 // fleetReviewCI is the wait of one round, stored with it.
 type fleetReviewCI struct {
-	Required  []fleetReviewCIRequirement `json:"required"`
-	State     string                     `json:"state"`
-	Repo      string                     `json:"repo,omitempty"`
-	PRNumber  int                        `json:"pr_number,omitempty"`
-	PRURL     string                     `json:"pr_url,omitempty"`
-	HeadSHA   string                     `json:"head_sha"`
-	Deadline  time.Time                  `json:"deadline"`
-	CheckedAt *time.Time                 `json:"checked_at,omitempty"`
-	Checks    []fleetReviewCICheck       `json:"checks"`
-	Note      string                     `json:"note,omitempty"`
+	Required []fleetReviewCIRequirement `json:"required"`
+	// AfterPass marks a round whose review passed: it waits for every check
+	// on the head, and Required holds only those that were named.
+	AfterPass bool                 `json:"after_pass,omitempty"`
+	State     string               `json:"state"`
+	Repo      string               `json:"repo,omitempty"`
+	PRNumber  int                  `json:"pr_number,omitempty"`
+	PRURL     string               `json:"pr_url,omitempty"`
+	HeadSHA   string               `json:"head_sha"`
+	Deadline  time.Time            `json:"deadline"`
+	CheckedAt *time.Time           `json:"checked_at,omitempty"`
+	Checks    []fleetReviewCICheck `json:"checks"`
+	Note      string               `json:"note,omitempty"`
 }
 
 // fleetCIRun is one check run or commit status of a commit.
@@ -135,7 +148,12 @@ type fleetReviewCIHost interface {
 	PullRequest(ctx context.Context, dir string, number int) (autoPR, error)
 	OpenPullRequest(ctx context.Context, dir string, pr fleet.PullRequest) (string, int, error)
 	Push(ctx context.Context, dir, remote, branch string) error
+	// Activity is the pull request's last change, for the grace period.
+	Activity(ctx context.Context, dir string, number int) (fleetPRActivity, error)
 	CheckRuns(ctx context.Context, dir, repo, sha string) ([]fleetCIRun, error)
+	// WorkflowRuns are the Actions runs of a commit. They show what check runs
+	// do not: jobs that only start after others, and a run held for approval.
+	WorkflowRuns(ctx context.Context, dir, repo, sha string) ([]fleetCIRun, error)
 	Job(ctx context.Context, dir, repo string, id int64) ([]fleetCIStep, string, error)
 }
 
@@ -253,6 +271,29 @@ func (ghReviewCIHost) CheckRuns(ctx context.Context, dir, repo, sha string) ([]f
 			run.Status, run.Conclusion = "in_progress", ""
 		}
 		out = append(out, run)
+	}
+	return out, nil
+}
+
+func (ghReviewCIHost) Activity(ctx context.Context, dir string, number int) (fleetPRActivity, error) {
+	return ghPRActivity(ctx, dir, number)
+}
+
+func (ghReviewCIHost) WorkflowRuns(ctx context.Context, dir, repo, sha string) ([]fleetCIRun, error) {
+	type workflowRun struct {
+		Name       string `json:"name"`
+		Status     string `json:"status"`
+		Conclusion string `json:"conclusion"`
+		HTMLURL    string `json:"html_url"`
+		HeadSHA    string `json:"head_sha"`
+	}
+	runs, err := ghAPIList[workflowRun](ctx, dir, "repos/"+repo+"/actions/runs?per_page=100&head_sha="+sha, ".workflow_runs[]")
+	if err != nil {
+		return nil, err
+	}
+	var out []fleetCIRun
+	for _, r := range runs {
+		out = append(out, fleetCIRun{Name: r.Name, Status: r.Status, Conclusion: r.Conclusion, URL: r.HTMLURL, HeadSHA: r.HeadSHA})
 	}
 	return out, nil
 }
@@ -384,6 +425,62 @@ func evaluateCI(ctx context.Context, host fleetReviewCIHost, dir, repo, head str
 	return out, nil
 }
 
+// evaluateOtherCI judges what the head commit has beyond the named checks,
+// for a review that passed. Skipped and neutral checks are fine here.
+func evaluateOtherCI(ctx context.Context, host fleetReviewCIHost, dir, repo, head string, named []fleetReviewCIRequirement, runs, workflows []fleetCIRun) ([]fleetReviewCICheck, error) {
+	done := map[string]bool{}
+	for _, r := range named {
+		done[r.Check] = true
+	}
+	skipped := map[string]bool{} // whether all runs of a name were skipped
+	var names []string
+	for _, r := range runs {
+		if r.HeadSHA != head || done[r.Name] {
+			continue
+		}
+		skip := r.Status == "completed" && (r.Conclusion == "skipped" || r.Conclusion == "neutral")
+		if before, ok := skipped[r.Name]; ok {
+			skip = skip && before
+		} else {
+			names = append(names, r.Name)
+		}
+		skipped[r.Name] = skip
+	}
+	sort.Strings(names)
+	var out []fleetReviewCICheck
+	pending := false
+	for _, name := range names {
+		c, err := evaluateCI(ctx, host, dir, repo, head, fleetReviewCIRequirement{Check: name}, runs)
+		if err != nil {
+			return nil, err
+		}
+		if skipped[name] {
+			c.State = fleetCICheckSkipped
+		}
+		pending = pending || c.State == fleetCICheckPending
+		out = append(out, c)
+	}
+	// A workflow is listed only for what its jobs do not already say.
+	for _, w := range workflows {
+		if w.HeadSHA != head {
+			continue
+		}
+		c := fleetReviewCICheck{Name: w.Name + " (workflow)", URL: w.URL}
+		switch {
+		case w.Status != "completed" && !pending:
+			c.State = fleetCICheckPending
+		case w.Status == "completed" && w.Conclusion == "action_required":
+			c.State = fleetCICheckNeedsAction
+		case w.Status == "completed" && w.Conclusion == "startup_failure":
+			c.State, c.Detail = fleetCICheckFailed, "the workflow could not start"
+		default:
+			continue
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
 // fleetCIRequirements is what the reviewer asked for plus the checks the
 // project requires for delivery, one entry per name.
 func fleetCIRequirements(project fleet.Project, asked []fleetReviewCIRequirement) []fleetReviewCIRequirement {
@@ -414,12 +511,23 @@ func (ci fleetReviewCI) describe() string {
 	for _, c := range ci.Checks {
 		seen[c.Name] = c
 	}
+	var wanted []fleetReviewCICheck
+	named := map[string]bool{}
 	for _, r := range ci.Required {
 		c, ok := seen[r.Check]
 		if !ok {
 			c = fleetReviewCICheck{Name: r.Check, State: fleetCICheckPending}
 		}
-		if c.State == fleetCICheckPassed {
+		named[r.Check] = true
+		wanted = append(wanted, c)
+	}
+	for _, c := range ci.Checks {
+		if !named[c.Name] {
+			wanted = append(wanted, c)
+		}
+	}
+	for _, c := range wanted {
+		if c.State == fleetCICheckPassed || c.State == fleetCICheckSkipped {
 			continue
 		}
 		part := fmt.Sprintf("%q (%s", c.Name, c.State)
@@ -431,6 +539,9 @@ func (ci fleetReviewCI) describe() string {
 			part += " " + link
 		}
 		parts = append(parts, part)
+	}
+	if len(parts) == 0 {
+		return strings.TrimSpace("the checks of the pull request " + ci.PRURL)
 	}
 	return strings.Join(parts, "; ")
 }
@@ -451,7 +562,8 @@ func (ci fleetReviewCI) promptSection() string {
 
 // pollCI looks once at the CI of an awaiting_ci round. It returns the wait
 // when every requirement passed, so that the review can run again; otherwise
-// it has recorded, handed back or handed over what there was to do.
+// it has recorded, handed back or handed over what there was to do. A round
+// whose review passed is settled here and never returned.
 func (s *fleetReviewService) pollCI(ctx context.Context, task fleet.Task, project fleet.Project, rounds []fleetReviewRound, snap fleetReviewSnapshot) (*fleetReviewCI, error) {
 	round := rounds[len(rounds)-1]
 	if round.CI == nil {
@@ -468,14 +580,19 @@ func (s *fleetReviewService) pollCI(ctx context.Context, task fleet.Task, projec
 		}
 	}
 	ci.State, ci.Note, ci.CheckedAt = fleetCIWaiting, "", &now
+	ci.PRURL = firstNonEmpty(ci.PRURL, task.PRURL)
+	missing := "cannot get the CI evidence"
+	if ci.AfterPass {
+		missing = "the review passed, but the checks of its pull request cannot be settled"
+	}
 
 	blocked := func(why string) (*fleetReviewCI, error) {
 		ci.State, ci.Note = fleetCIBlocked, why
 		if err := s.store.saveCI(ctx, round.ID, ci); err != nil {
 			return nil, err
 		}
-		s.escalate(ctx, round, "cannot get the CI evidence: %s. Waiting for %s. Options: fix this and use pass to send the task back to review to check again, reply with changes, or decide without CI",
-			why, ci.describe())
+		s.escalate(ctx, round, "%s: %s. Waiting for %s. Options: fix this and use pass to send the task back to review to check again, reply with changes, or decide without CI",
+			missing, why, ci.describe())
 		return nil, nil
 	}
 	wait := func(note string) (*fleetReviewCI, error) {
@@ -505,6 +622,31 @@ func (s *fleetReviewService) pollCI(ctx context.Context, task fleet.Task, projec
 		return wait(what + ": " + err.Error())
 	}
 
+	// passed ends the wait of a review that had passed already.
+	passed := func(note string) (*fleetReviewCI, error) {
+		ci.State, ci.Note = fleetCIPassed, note
+		return nil, s.ciPassed(ctx, task, round, ci)
+	}
+
+	// Only a trust mode that delivers through a remote may write to it.
+	mayWrite := task.TrustMode.NeedsRemote()
+	if ci.AfterPass && task.PRNumber == 0 {
+		// No pull request, no wait, and none is opened for it.
+		const none = "the task has no pull request, so there are no checks to wait for"
+		if !mayWrite || project.Remote == "" || task.WorktreePath == "" {
+			return passed(none)
+		}
+		if _, err := s.ci.Repository(ctx, task.WorktreePath, project.Remote); err != nil {
+			return passed(none)
+		}
+		_, found, err := s.ci.FindPullRequest(ctx, task.WorktreePath, task.Branch, issueTargetBranch(task, project))
+		if err != nil {
+			return forgeError("look for the pull request", err)
+		}
+		if !found {
+			return passed(none)
+		}
+	}
 	if snap.Dirty {
 		return blocked("the checkout has uncommitted changes, which CI cannot check")
 	}
@@ -528,9 +670,10 @@ func (s *fleetReviewService) pollCI(ctx context.Context, task fleet.Task, projec
 	if err != nil {
 		return forgeError("read the pull request", err)
 	}
-	// Only a trust mode that delivers through a remote may write to it.
-	mayWrite := task.TrustMode.NeedsRemote()
 	if !found {
+		if ci.AfterPass { // gone since it was looked up above
+			return wait("the pull request was not found")
+		}
 		if !mayWrite {
 			return blocked(fmt.Sprintf("trust mode %s does not allow Alice to push; push branch %s and open a pull request into %s", task.TrustMode, task.Branch, base))
 		}
@@ -583,16 +726,32 @@ func (s *fleetReviewService) pollCI(ctx context.Context, task fleet.Task, projec
 	if err != nil {
 		return forgeError("read the checks", err)
 	}
-	ci.Checks = []fleetReviewCICheck{}
-	var failed []fleetReviewCICheck
-	needsAction, all := "", true
+	var workflows []fleetCIRun
+	if ci.AfterPass {
+		if workflows, err = host.WorkflowRuns(ctx, dir, repo, snap.HeadSHA); err != nil {
+			return forgeError("read the workflow runs", err)
+		}
+	}
+	var checks []fleetReviewCICheck
 	for _, req := range ci.Required {
 		c, err := evaluateCI(ctx, host, dir, repo, snap.HeadSHA, req, runs)
 		if err != nil {
 			return forgeError("read the log of "+req.Check, err)
 		}
-		ci.Checks = append(ci.Checks, c)
-		all = all && c.State == fleetCICheckPassed
+		checks = append(checks, c)
+	}
+	if ci.AfterPass {
+		others, err := evaluateOtherCI(ctx, host, dir, repo, snap.HeadSHA, ci.Required, runs, workflows)
+		if err != nil {
+			return forgeError("read the checks", err)
+		}
+		checks = append(checks, others...)
+	}
+	ci.Checks = append([]fleetReviewCICheck{}, checks...)
+	var failed []fleetReviewCICheck
+	needsAction, all := "", true
+	for _, c := range checks {
+		all = all && (c.State == fleetCICheckPassed || c.State == fleetCICheckSkipped)
 		switch c.State {
 		case fleetCICheckFailed:
 			failed = append(failed, c)
@@ -605,6 +764,22 @@ func (s *fleetReviewService) pollCI(ctx context.Context, task fleet.Task, projec
 		return nil, s.ciFailed(ctx, task, rounds, ci, failed)
 	case needsAction != "":
 		return blocked(fmt.Sprintf("check %q needs an action on GitHub, such as approving the workflow run", needsAction))
+	case all && ci.AfterPass:
+		// GitHub registers checks a little after a push. Until then "none", or
+		// "all done", may only mean that the rest is not there yet.
+		if grace := s.fleet.Config.mergeChecksGrace(); grace > 0 {
+			act, err := host.Activity(ctx, dir, pr.Number)
+			if err != nil {
+				return forgeError("read the pull request's last change", err)
+			}
+			if act.Open && now.Sub(act.UpdatedAt) < grace {
+				return wait("the pull request has just changed; its checks may not be registered yet")
+			}
+		}
+		if len(ci.Checks) == 0 {
+			return passed("the pull request has no checks: the project has no CI")
+		}
+		return passed("")
 	case all:
 		ci.State = fleetCIPassed
 		if err := s.store.saveCI(ctx, round.ID, ci); err != nil {
@@ -613,6 +788,20 @@ func (s *fleetReviewService) pollCI(ctx context.Context, task fleet.Task, projec
 		return &ci, nil
 	}
 	return wait("")
+}
+
+// ciPassed turns a round whose review had passed into a passed one.
+func (s *fleetReviewService) ciPassed(ctx context.Context, task fleet.Task, round fleetReviewRound, ci fleetReviewCI) error {
+	changed, err := s.store.passCI(ctx, round.ID, ci)
+	if err != nil || !changed {
+		return err
+	}
+	if _, err := s.fleet.Store.AppendEvent(ctx, task.ID, EventFleetReview, map[string]any{
+		"round": round.Round, "status": fleetReviewPassed, "verdict": round.Verdict, "ci": ci.State, "head_sha": ci.HeadSHA,
+	}); err != nil {
+		log.Printf("[fleet] review of task %s: record CI result: %v", task.ID, err)
+	}
+	return nil
 }
 
 // ciFailed turns the waiting round into a request for changes, with the
@@ -668,6 +857,21 @@ func (s *fleetReviewStore) saveCI(ctx context.Context, id int64, ci fleetReviewC
 	return err
 }
 
+// passCI changes a waiting round whose review passed into passed, once.
+func (s *fleetReviewStore) passCI(ctx context.Context, id int64, ci fleetReviewCI) (bool, error) {
+	raw, err := json.Marshal(ci)
+	if err != nil {
+		return false, err
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE fleet_reviews SET status = ?, ci = ?, outcome = 'passed'
+		WHERE id = ? AND status = ?`, fleetReviewPassed, string(raw), id, fleetReviewAwaitingCI)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // failCI changes a waiting round into changes_requested, once.
 func (s *fleetReviewStore) failCI(ctx context.Context, r fleetReviewRound) (bool, error) {
 	findings, err := json.Marshal(r.Findings)
@@ -706,12 +910,18 @@ func (s *fleetReviewStore) awaitingCI(ctx context.Context) ([]string, error) {
 	return out, rows.Err()
 }
 
+// onlyWaited reports a round that reached no verdict on the change, only a
+// wait for CI evidence. A pass that waits for its checks is a full review.
+func (r fleetReviewRound) onlyWaited() bool {
+	return r.Status == fleetReviewAwaitingCI && (r.CI == nil || !r.CI.AfterPass)
+}
+
 // fleetReviewRoundsUsed counts the rounds that spend max_rounds: waiting for
 // CI does not.
 func fleetReviewRoundsUsed(rounds []fleetReviewRound) int {
 	n := 0
 	for _, r := range rounds {
-		if r.Status != fleetReviewAwaitingCI {
+		if !r.onlyWaited() {
 			n++
 		}
 	}

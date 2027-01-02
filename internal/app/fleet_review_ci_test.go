@@ -25,6 +25,10 @@ type fakeCIHost struct {
 	runSHA        string // overrides the head the run belongs to
 	log           string
 	err           error
+	follow        bool         // the pull request's head is always the checkout's
+	runs          []fleetCIRun // replaces the "ubuntu" run when set; HeadSHA defaults to the head
+	workflows     []fleetCIRun
+	updated       time.Time // the pull request's last change
 }
 
 func (h *fakeCIHost) head(dir string) string {
@@ -49,11 +53,14 @@ func (h *fakeCIHost) FindPullRequest(context.Context, string, string, string) (a
 	return *h.pr, true, nil
 }
 
-func (h *fakeCIHost) PullRequest(context.Context, string, int) (autoPR, error) {
+func (h *fakeCIHost) PullRequest(_ context.Context, dir string, _ int) (autoPR, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.pr == nil {
 		return autoPR{}, errors.New("no such pull request")
+	}
+	if h.follow {
+		h.pr.HeadSHA = h.head(dir)
 	}
 	return *h.pr, nil
 }
@@ -85,12 +92,37 @@ func (h *fakeCIHost) CheckRuns(_ context.Context, _, _, sha string) ([]fleetCIRu
 	if h.runSHA != "" {
 		sha = h.runSHA
 	}
+	if h.runs != nil {
+		return fakeRunsAt(h.runs, sha), nil
+	}
 	start := time.Now().Add(-time.Hour)
 	run := fleetCIRun{Name: "ubuntu", Status: "in_progress", HeadSHA: sha, JobID: 1, URL: "https://github.com/o/r/actions/runs/1", StartedAt: start}
 	if h.conclusion != "" {
 		run.Status, run.Conclusion, run.CompletedAt = "completed", h.conclusion, start.Add(90*time.Second)
 	}
 	return []fleetCIRun{run}, nil
+}
+
+func (h *fakeCIHost) Activity(context.Context, string, int) (fleetPRActivity, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return fleetPRActivity{Open: true, UpdatedAt: h.updated}, nil
+}
+
+func (h *fakeCIHost) WorkflowRuns(_ context.Context, _, _, sha string) ([]fleetCIRun, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return fakeRunsAt(h.workflows, sha), nil
+}
+
+func fakeRunsAt(runs []fleetCIRun, sha string) []fleetCIRun {
+	out := append([]fleetCIRun{}, runs...)
+	for i := range out {
+		if out[i].HeadSHA == "" {
+			out[i].HeadSHA = sha
+		}
+	}
+	return out
 }
 
 func (h *fakeCIHost) Job(context.Context, string, string, int64) ([]fleetCIStep, string, error) {
@@ -234,8 +266,12 @@ func TestFleetReviewCIDelayedPass(t *testing.T) {
 }
 
 func TestFleetReviewCIFailureGoesBack(t *testing.T) {
-	e := newCIEnv(t, true, fleetReviewConfig{})
-	e.host.conclusion, e.host.log = "failure", "boom: assertion failed"
+	var e *ciEnv
+	e = newCIEnv(t, true, fleetReviewConfig{}, ciReply(), func(req fleetReviewRequest, b fleetReviewBinding) (fleetReviewerResult, error) {
+		e.host.set(func() { e.host.conclusion = "success" }) // the rework fixed it
+		return verdictReply(fleetVerdictPass, 0.1)(req, b)
+	})
+	e.host.conclusion, e.host.log, e.host.follow = "failure", "boom: assertion failed", true
 	id := e.dispatch()
 	e.waitStatus(id, fleet.StatusReviewReady, fleetReviewPassed)
 	v := e.view(id)
@@ -331,6 +367,8 @@ func TestFleetReviewCINewCommitSupersedes(t *testing.T) {
 	e.waitingRound(id)
 	dir := e.task(id).WorktreePath
 	e.git(dir, "commit", "--allow-empty", "-m", "more")
+	// The pass of the new commit waits for that commit's checks.
+	e.host.set(func() { e.host.conclusion, e.host.follow = "success", true })
 	e.poll()
 	e.waitStatus(id, fleet.StatusReviewReady, fleetReviewPassed)
 	if v := e.view(id); v.Rounds[0].Outcome != fleetCIOutcomeSuperseded || e.reviewer.count() != 2 {

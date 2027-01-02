@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FleetReviewRound, FleetReviewSettings, FleetTaskReviews } from "@/types/fleet";
-import { humanApproval, parseReviewLimit, reviewChangeApplied, reviewDraft, reviewLimitsChange, reviewOutdated, reviewState } from "./fleetReview";
+import { ciChecks, humanApproval, parseReviewLimit, reviewChangeApplied, reviewDraft, reviewLimitsChange, reviewOutdated, reviewState } from "./fleetReview";
 
 const settings = (over: Partial<FleetReviewSettings> = {}): FleetReviewSettings => ({
   project_id: "app", enabled: false, max_rounds: 3, budget_usd: 5, read_paths: [],
@@ -65,6 +65,14 @@ describe("review state", () => {
       state: "needs_human", reason: "cannot read the task's snapshot",
     });
     expect(reviewState(view(), { status: "needs_decision", status_reason: "budget" }).state).toBe("none");
+  });
+
+  it("lists the named checks first, then what else the pull request has", () => {
+    const ci = { state: "waiting", head_sha: "h", deadline: "", required: [{ check: "unit" }, { check: "lint" }], after_pass: true };
+    const webgl = { name: "WebGL", state: "pending", url: "u" };
+    const lint = { name: "lint", state: "passed" };
+    expect(ciChecks({ ...ci, checks: [webgl, lint] })).toEqual([{ name: "unit", state: "pending" }, lint, webgl]);
+    expect(ciChecks({ ...ci, required: [], checks: null })).toEqual([]);
   });
 
   it("marks a result that later work has overtaken", () => {

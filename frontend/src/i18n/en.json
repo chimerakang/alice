@@ -1471,6 +1471,7 @@
       },
       "hint": {
         "awaiting_ci": "Only a CI result is missing. The review runs again when the checks pass; a failure goes back for rework.",
+        "awaiting_ci_after_pass": "The reviewing AI found nothing that blocks. This counts as passed once the checks on the pull request finish without a failure; a failure goes back for rework.",
         "none_enabled": "A task is reviewed once it passes verification and becomes ready for review. If it was already there when the review was turned on, it must enter that state again.",
         "none_disabled": "The independent AI review is off for this project.",
         "running": "The reviewing AI is checking the change. This updates when it finishes.",
@@ -1519,6 +1520,7 @@
           "failed": "Failed",
           "missing": "No result yet",
           "not_passed": "Not passed (skipped, cancelled or stale)",
+          "skipped": "Skipped",
           "test_missing": "Test not run",
           "action_required": "Needs action on GitHub"
         }

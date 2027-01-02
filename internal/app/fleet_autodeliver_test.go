@@ -768,6 +768,19 @@ func (realReviewGates) FleetContainmentPassed(context.Context, string, string) (
 	return true, nil
 }
 
+// autoReviewCIHost shows the review the forge's own pull requests, with one
+// passing check.
+type autoReviewCIHost struct {
+	*fakeCIHost
+	forge *fakeAutoForge
+}
+
+func (h autoReviewCIHost) PullRequest(ctx context.Context, dir string, number int) (autoPR, error) {
+	pr, err := h.forge.PullRequest(ctx, dir, number)
+	pr.URL = fmt.Sprintf("https://github.com/o/r/pull/%d", number)
+	return pr, err
+}
+
 // useRealReview turns the project's review on and lets the reviewer model
 // (not the gate) answer pass for every acceptance item of issue.
 func (e *autoEnv) useRealReview(issue int, verdict string) *fakeReviewer {
@@ -795,6 +808,7 @@ func (e *autoEnv) useRealReview(issue int, verdict string) *fakeReviewer {
 			return fleetReviewerResult{Text: "```fleet-review\n" + string(raw) + "\n```\n", Model: "fake"}, nil
 		}}}
 	e.svc.Review.reviewer = reviewer
+	e.svc.Review.ci = autoReviewCIHost{&fakeCIHost{conclusion: "success"}, e.forge}
 	e.svc.Review.settleFor = 50 * time.Millisecond
 	e.svc.Review.rework = func(context.Context, string, string) error { return nil }
 	e.ad.Gates = realReviewGates{e.svc}

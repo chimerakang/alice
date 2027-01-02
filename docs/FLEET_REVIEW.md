@@ -6,7 +6,7 @@ Ship 任務在本機驗證通過後，由一個**全新、唯讀**的審查會�
 程式碼：`internal/app/fleet_review.go`（流程、快照、資料表、契約）、`internal/app/fleet_review_settings.go`（專案設定）、
 `internal/app/fleet_review_claude.go`（Claude CLI 審查會話）、`internal/app/fleet_review_scope.go`（可讀範圍）、
 `internal/app/web_fleet_review.go`（API）。測試：`internal/app/fleet_review_test.go`、`internal/app/fleet_review_settings_test.go`、
-`internal/app/fleet_review_scope_test.go`。
+`internal/app/fleet_review_scope_test.go`、`internal/app/fleet_review_ci_test.go`、`internal/app/fleet_review_ci_pass_test.go`。
 
 ## 啟用（逐專案，預設關閉）
 
@@ -113,7 +113,7 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -d '{"enabled":false}' \
 | `max_age_hours` | 72 | 通過的審查可被 `FleetReviewPassed` 採用的時效 |
 | `settle_seconds` | 60 | 進入 review_ready 後，等待交付步驟把未提交變更 commit 完成的時間 |
 | `max_diff_bytes` | 262144 | 放入提示詞的 diff 上限。超過時截斷，並要求 reviewer 讀取其餘檔案 |
-| `ci_timeout_minutes` | 60 | 等待 CI 證據的期限，逾時通知負責人 |
+| `ci_timeout_minutes` | 60 | 等待 CI 證據，或通過後等待 PR 檢查的期限，逾時通知負責人 |
 | `ci_poll_seconds` | 60 | 查詢等待中檢查的間隔 |
 | `model` | fleet 預設模型 | 審查模型 |
 | `binary` | fleet agent 的 binary | Claude Code CLI 路徑 |
@@ -213,7 +213,7 @@ go test ./internal/app -run TestFleetReviewScopeWithRealCLI -v
 
 | 結果 | 處理 |
 |---|---|
-| pass，無阻擋項目，且所有 check 都是 met | 記錄為 `passed`，任務維持 `review_ready` |
+| pass，無阻擋項目，且所有 check 都是 met | 任務沒有 PR 時記錄為 `passed`；有 PR 時先等該 head 的檢查結束，見[通過後等待 PR 檢查](#通過後等待-pr-檢查-316)。任務維持 `review_ready` |
 | changes_requested，有 blocker/major | 先在資料表標記已退修（claim），再以原 session 帶入修正要求繼續執行。之後照常驗證、交付、再審 |
 | needs_human 或 `requires_human` | 轉交人工（`needs_decision`，原因前綴 `AI review:`） |
 | 錯誤、超時、輸出無法解析、欄位不明、綁定不符、自相矛盾（例如 pass 卻有 blocker）、證據不足 | 轉交人工，一律不視為通過 |
@@ -242,6 +242,31 @@ go test ./internal/app -run TestFleetReviewScopeWithRealCLI -v
 - **輪數與費用**：等待中的那一輪不計入 `max_rounds`（API 的 `rounds_used`），其費用仍計入預算。
 - **重啟與新提交**：等待狀態存在 `fleet_reviews.ci`，重啟後接續，不重開 PR、不重審。有新提交時舊的等待記為 `superseded`，對新版本重新審查。
 - `FleetReviewPassed` 在等待期間回傳 `false`。人工核准與合併限制不變。
+
+### 通過後等待 PR 檢查 (#316)
+
+reviewer 回覆 `pass` 後，是否要等 CI 由 Fleet 依 GitHub 上實際存在的檢查決定，不看 reviewer 的判斷。
+測試：`internal/app/fleet_review_ci_pass_test.go`。
+
+任務有 PR 時，該輪先記為 `awaiting_ci`（`ci.after_pass: true`），讀取**審查的 head SHA** 上的所有檢查。等待、核對、退修、轉交與重啟都沿用上一節，差異如下：
+
+| 該 head 的檢查 | 處理 |
+|---|---|
+| 還有檢查在執行 | 等待。dashboard 顯示每個檢查的名稱、狀態與連結 |
+| 任一失敗 | 不等其他檢查，附失敗步驟與 log 結尾，改記為 `changes_requested` 退修 |
+| 全部結束且沒有失敗 | 該輪改記為 `passed`，不再重審 |
+| skipped、neutral | 不算失敗，也不必等待 |
+| cancelled、stale | 不算失敗也不算通過：等同名檢查重跑，逾時轉交人工 |
+| 沒有任何檢查 | 過了緩衝時間視為專案沒有 CI，記為 `passed` |
+| `action_required`、PR 已關閉、權限不足、逾時仍讀不到或未結束 | 轉交人工，附原因、連結與可選動作 |
+
+- **指名的檢查維持嚴格判定**：`auto_delivery_required_checks` 與同一提交先前的 `ci_required` 所列檢查必須真的通過；skipped、neutral 或沒有出現都會等到期限。
+- **沒有 PR**（含 `local-only`）：直接記為 `passed`，不等待，也不為此 push 或開 PR。`direct-pr` 與 `no-mistakes` 的 PR 由交付步驟建立，審查開始前的 `settle_seconds` 會一併等它建好。
+- **緩衝時間**：沿用 [`fleet.merge_checks_grace_seconds`](FLEET_MERGE_CHECKS.md)（預設 60 秒，負值關閉），以 PR 的 `updatedAt` 起算。時間未到時，即使已列出的檢查都已結束也不判定通過，因為其他檢查可能還沒登記。
+- **workflow**：另讀該 head 的 Actions workflow runs，避免漏掉尚未建立的後續 job、等待核准的 run，以及無法啟動的 workflow。這類項目以「名稱 (workflow)」列出。
+- **輪數**：這一輪已完成審查，計入一輪；等待本身不另外計算。
+
+**界線**：該輪記為 `passed` 之後就不再讀取檢查。之後才失敗的情況（例如重跑）不會退修，仍由[合併前檢查](FLEET_MERGE_CHECKS.md)擋下。
 
 ### 指定測試的判定
 
@@ -306,7 +331,7 @@ func FleetReviewGateAllows(ctx context.Context, svc any, taskID, baseSHA, headSH
 只有以下條件全部成立時才回傳 `true`：
 
 - 專案已啟用審查，任務為 ship 且處於 `review_ready`。
-- 最新一輪審查為 `passed`，且審查當時沒有未提交變更。
+- 最新一輪審查為 `passed`，且審查當時沒有未提交變更。有 PR 的任務在檢查結束前是 `awaiting_ci`，不算通過。
 - 該輪的 base/head 與傳入值相同。
 - 目前 checkout 乾淨（沒有未提交或 untracked 檔案），base、head、tree、diff、驗證與驗收證據都與審查時一致，驗證仍為通過。
 - 審查結果未過期。

@@ -601,6 +601,8 @@ export interface FleetReviewRound {
 
 export interface FleetReviewCI {
   required: { check: string; tests?: string[] | null; reason?: string }[];
+  /** The review passed and waits for every check on the head, named or not. */
+  after_pass?: boolean;
   /** waiting, passed, failed, timed_out or blocked. */
   state: string;
   pr_url?: string;

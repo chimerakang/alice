@@ -1470,6 +1470,7 @@
       },
       "hint": {
         "awaiting_ci": "只差 CI 的結果。檢查通過後會自動重新審查，失敗則退修。",
+        "awaiting_ci_after_pass": "審查 AI 沒有發現阻擋問題。PR 上的檢查全部結束且沒有失敗後才算通過；有失敗會退回修正。",
         "none_enabled": "任務通過驗收並進入待審核後才會審查。若開啟審查前就已在待審核，要再次進入待審核才會開始。",
         "none_disabled": "這個專案沒有開啟獨立 AI 審查。",
         "running": "審查 AI 正在檢查變更，完成後會自動更新。",
@@ -1518,6 +1519,7 @@
           "failed": "失敗",
           "missing": "尚無結果",
           "not_passed": "未通過（略過／取消／過期）",
+          "skipped": "已略過",
           "test_missing": "測試未執行",
           "action_required": "需在 GitHub 處理"
         }

@@ -33,6 +33,8 @@ import (
 //
 //   - pass: the round is recorded and the task stays review_ready. Only now
 //     does FleetReviewPassed answer true, and only for that exact snapshot.
+//     A task with a pull request first waits, as awaiting_ci, for the checks
+//     on the reviewed head; see fleet_review_ci.go.
 //   - changes_requested: the blocking findings go back to the task's own
 //     agent session, whose run is verified again as always; the next
 //     review_ready starts the next round.
@@ -1240,9 +1242,10 @@ func (s *fleetReviewService) limits(ctx context.Context, taskID string) (fleetRe
 }
 
 // settle waits for the delivery that follows review_ready to commit what the
-// agent left, so the review binds the commit that is delivered. A checkout
-// still dirty when the wait ends is reviewed as it is, uncommitted changes
-// included.
+// agent left, so the review binds the commit that is delivered, and to record
+// the pull request where the trust mode opens one, so that a quick pass still
+// finds the checks to wait for. A checkout still dirty when the wait ends is
+// reviewed as it is, uncommitted changes included.
 func (s *fleetReviewService) settle(ctx context.Context, task fleet.Task) {
 	if task.WorktreePath == "" {
 		return
@@ -1254,8 +1257,14 @@ func (s *fleetReviewService) settle(ctx context.Context, task fleet.Task) {
 	deadline := time.Now().Add(wait)
 	for {
 		out, err := fleetReviewGit(ctx, task.WorktreePath, nil, "status", "--porcelain", "--untracked-files=all")
-		if err != nil || strings.TrimSpace(out) == "" || time.Now().After(deadline) {
+		if err != nil || time.Now().After(deadline) {
 			return
+		}
+		if strings.TrimSpace(out) == "" {
+			now, err := s.fleet.Store.GetTask(ctx, task.ID)
+			if err != nil || now.Status != fleet.StatusReviewReady || !now.TrustMode.NeedsRemote() || now.PRNumber > 0 {
+				return
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -1357,7 +1366,7 @@ func (s *fleetReviewService) Process(ctx context.Context, taskID string) error {
 	// CI results already read for this very commit go to the reviewer.
 	var evidence *fleetReviewCI
 	for _, r := range rounds {
-		if r.CI != nil && r.CI.State == fleetCIPassed && r.CI.HeadSHA == snap.HeadSHA {
+		if r.CI != nil && !r.CI.AfterPass && r.CI.State == fleetCIPassed && r.CI.HeadSHA == snap.HeadSHA {
 			evidence = r.CI
 		}
 	}
@@ -1427,13 +1436,31 @@ func (s *fleetReviewService) Process(ctx context.Context, taskID string) error {
 					}
 				}
 			}
+			if round.Status == fleetReviewPassed {
+				// The delivery may have opened the pull request meanwhile.
+				now, err := s.fleet.Store.GetTask(ctx, taskID)
+				if err != nil {
+					round.Status, round.Error = fleetReviewError, "cannot tell whether the task has a pull request: "+err.Error()
+				} else if now.PRNumber > 0 || now.TrustMode.NeedsRemote() {
+					var asked []fleetReviewCIRequirement
+					if evidence != nil {
+						asked = evidence.Required
+					}
+					round.Status = fleetReviewAwaitingCI
+					round.CI = &fleetReviewCI{
+						Required: append([]fleetReviewCIRequirement{}, fleetCIRequirements(project, asked)...), AfterPass: true,
+						State: fleetCIWaiting, HeadSHA: snap.HeadSHA, PRURL: now.PRURL,
+						Deadline: s.store.now().Add(cfg.ciTimeout()), Checks: []fleetReviewCICheck{},
+					}
+				}
+			}
 		}
 	}
 	if err := s.conclude(ctx, task, round, rounds); err != nil || round.Status != fleetReviewAwaitingCI {
 		return err
 	}
-	// The checks may be in already. A second wait for this commit cannot
-	// happen, so this goes at most one round deeper.
+	// The checks may be in already. A commit is waited for at most once for
+	// evidence and once after a pass, so this does not go deeper than that.
 	return s.Process(ctx, taskID)
 }
 
@@ -1516,7 +1543,7 @@ func (s *fleetReviewService) sendBack(ctx context.Context, round fleetReviewRoun
 	}
 	// Rounds that only waited for CI say nothing about progress.
 	for i := len(earlier) - 1; i >= 0; i-- {
-		if earlier[i].Status == fleetReviewAwaitingCI {
+		if earlier[i].onlyWaited() {
 			continue
 		}
 		if earlier[i].Status == fleetReviewChanges && fleetReviewSameBlocking(earlier[i].Findings, round.Findings) {

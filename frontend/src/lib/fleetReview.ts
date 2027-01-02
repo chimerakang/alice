@@ -1,7 +1,7 @@
 // The independent AI review: reading its settings form and its result. Pure,
 // so it can be tested without rendering anything.
 
-import type { FleetDelivery, FleetReviewRound, FleetReviewSettings, FleetReviewSettingsRequest, FleetTask, FleetTaskReviews } from "@/types/fleet";
+import type { FleetDelivery, FleetReviewCI, FleetReviewRound, FleetReviewSettings, FleetReviewSettingsRequest, FleetTask, FleetTaskReviews } from "@/types/fleet";
 
 /** The largest round limit the server takes. */
 const MAX_ROUNDS = 2147483647;
@@ -70,6 +70,19 @@ const TASK_REASON = "AI review: ";
 /** Why a round was handed to the owner, or "". */
 export function escalationReason(round: Pick<FleetReviewRound, "outcome">): string {
   return round.outcome?.startsWith(ESCALATED) ? round.outcome.slice(ESCALATED.length) : "";
+}
+
+/**
+ * The checks a CI wait is about: the named ones first, seen yet or not, then,
+ * for a review that passed, whatever else the pull request has.
+ */
+export function ciChecks(ci: FleetReviewCI): NonNullable<FleetReviewCI["checks"]> {
+  const checks = ci.checks ?? [];
+  const named = (ci.required ?? []).map((r) => r.check);
+  return [
+    ...named.map((name) => checks.find((c) => c.name === name) ?? { name, state: "pending" }),
+    ...checks.filter((c) => !named.includes(c.name)),
+  ];
 }
 
 /** One round's state. Anything unknown is an error: it must never read as a pass. */
