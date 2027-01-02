@@ -108,6 +108,21 @@ describe("a task waiting on dependencies", () => {
     expect(button("close-issue")).toBeNull();
   });
 
+  it("explains the manual push and rechecks the remote before closing", async () => {
+    const local = merged({ reason: "local_only", detail: "" });
+    await act(async () => useFleetStore.setState({ tasks: { w1: local } }));
+    expect(container.textContent).toContain("請先用 Git 將目標分支推送到遠端");
+    expect(button("close-issue")?.textContent).toBe("重新檢查並關閉 #309");
+    api.closeIssue.mockResolvedValueOnce(local).mockResolvedValueOnce(merged(null));
+    await act(async () => button("close-issue")!.click());
+    expect(api.closeIssue).toHaveBeenCalledWith("t9");
+    expect(container.textContent).toContain("沒有關閉 issue #309");
+    expect(container.textContent).toContain("不會推送程式碼");
+    await act(async () => button("close-issue")!.click());
+    expect(button("close-issue")).toBeNull();
+    expect(container.textContent).not.toContain("不會推送程式碼");
+  });
+
   it("says why the issue was not closed", async () => {
     await show(pending());
     api.closeIssue.mockResolvedValue(merged({ reason: "items_open", detail: "2" }));

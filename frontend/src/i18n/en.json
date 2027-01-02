@@ -894,6 +894,8 @@
       "close": "Close issue #{{issue}}",
       "closed": "Issue #{{issue}} is closed.",
       "reason_not_authorized": "the project does not close issues automatically, so it needs your go-ahead",
+      "push_hint": "Push the target branch with Git first. This button checks whether the issue can be closed and does not push code.",
+      "recheck": "Recheck and close #{{issue}}",
       "reason_local_only": "the change is merged locally only and has not been pushed",
       "reason_remote_unread": "the remote could not be read, so it is not known whether the change was pushed",
       "reason_no_checks": "there is no verification record",

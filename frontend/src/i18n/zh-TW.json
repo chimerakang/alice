@@ -894,6 +894,8 @@
       "close": "關閉 issue #{{issue}}",
       "closed": "issue #{{issue}} 已關閉。",
       "reason_not_authorized": "專案沒有開啟自動關閉，需要你同意",
+      "push_hint": "請先用 Git 將目標分支推送到遠端。下方按鈕會重新檢查關閉條件，不會推送程式碼。",
+      "recheck": "重新檢查並關閉 #{{issue}}",
       "reason_local_only": "變更只合併到本機，尚未推送到遠端",
       "reason_remote_unread": "無法讀取遠端，尚未確認變更是否已推送",
       "reason_no_checks": "沒有驗收紀錄",

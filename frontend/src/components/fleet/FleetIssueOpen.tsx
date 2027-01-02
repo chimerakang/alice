@@ -65,6 +65,8 @@ export default function FleetIssueOpen({ taskId, issue, open, compact = false, c
       </p>
     );
   }
+  const localOnly = why.reason === "local_only";
+  const recheck = localOnly || why.reason === "remote_unread";
   return (
     <div className={clsx("space-y-1.5", size, className)} data-testid="issue-open" data-reason={why.reason}>
       <p className="text-warning break-words" role={said ? "status" : undefined}>
@@ -73,6 +75,7 @@ export default function FleetIssueOpen({ taskId, issue, open, compact = false, c
           reason: t(`fleet.issue_open.reason_${why.reason}`, { detail: why.detail, defaultValue: why.reason }),
         })}
       </p>
+      {localOnly && <p className="text-gray-300">{t("fleet.issue_open.push_hint")}</p>}
       <button
         type="button"
         disabled={busy}
@@ -80,7 +83,7 @@ export default function FleetIssueOpen({ taskId, issue, open, compact = false, c
         className={clsx(button, compact ? "px-2.5 py-1 text-xs" : "px-3 py-1.5 text-sm")}
         data-action="close-issue"
       >
-        {busy ? t("fleet.actions.working") : t("fleet.issue_open.close", { issue })}
+        {busy ? t("fleet.actions.working") : t(recheck ? "fleet.issue_open.recheck" : "fleet.issue_open.close", { issue })}
       </button>
       {needToken && (
         <form
