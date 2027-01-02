@@ -68,6 +68,8 @@ export type FleetDependencyState =
   | "self"
   | "not_landed"
   | "issue_busy"
+  /** Nothing holds the issue back, but ship tasks cannot run yet. */
+  | "containment_not_ready"
   | "unknown";
 
 export interface FleetDependencyBlocker {

@@ -73,16 +73,18 @@ func (s *FleetIssueSync) landedGate(ctx context.Context, in issueSyncInput) *acc
 	if gate.OK && in.Issue != nil && !issueCriteriaCovered(state, in.Issue) {
 		gate = acceptGate{Code: "criteria_changed", Message: in.t("fleet_issue_gate_criteria_changed")}
 		if onlyExternalUncovered(state, in.Issue) {
-			gate = acceptGate{Code: "external_pending", Message: in.t("fleet_issue_gate_external_pending")}
+			gate = acceptGate{Code: acceptGateExternalPending, Message: in.t("fleet_issue_gate_external_pending")}
 		}
 	}
 	return &gate
 }
 
 // mayFinishMerged reports whether a verified merge finishes a waiting task:
-// its items are all approved, or someone has closed the issue.
+// its items are all approved, or someone has closed the issue. Items left for
+// after the approval do not hold it: they can only be carried out once the
+// task is done, and they keep the issue open.
 func (in issueSyncInput) mayFinishMerged() bool {
-	return in.Acceptance == nil || in.Acceptance.OK || issueClosed(in.Issue)
+	return in.Acceptance == nil || in.Acceptance.OK || in.Acceptance.Code == acceptGateExternalPending || issueClosed(in.Issue)
 }
 
 // resolveMergedOutside sets the stage of a needs_decision task whose pull

@@ -900,7 +900,8 @@ func (x *FleetIssueOpen) GetDetail() string {
 type FleetDependencyWait struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The reason that matters most, one of the blockers' states. "unknown" when
-	// GitHub or the repository could not be read.
+	// GitHub or the repository could not be read; "containment_not_ready" when
+	// nothing holds the issue back but ship tasks cannot run in the sandbox.
 	State string `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
 	// Every issue that holds the task back.
 	Blockers []*FleetDependencyBlocker `protobuf:"bytes,2,rep,name=blockers,proto3" json:"blockers,omitempty"`

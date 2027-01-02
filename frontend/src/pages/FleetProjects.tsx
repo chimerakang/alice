@@ -3,6 +3,7 @@ import { clsx } from "clsx";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, CheckCircle2, FolderGit2, Plus, XCircle } from "lucide-react";
 import { fleetButton as button, fleetInput as input } from "@/components/fleet/fleetStyles";
+import FleetReadinessPanel from "@/components/fleet/FleetReadinessPanel";
 import FleetReviewSettingsPanel from "@/components/fleet/FleetReviewSettingsPanel";
 import TokenForm from "@/components/fleet/FleetTokenForm";
 import FleetToolsPanel from "@/components/fleet/FleetToolsPanel";
@@ -331,6 +332,8 @@ export default function FleetProjects() {
         {message && !needToken && <p className="text-xs text-error break-words">{message}</p>}
         {needToken && <TokenForm onSaved={() => { setNeedToken(false); setMessage(""); }} />}
       </div>
+
+      <FleetReadinessPanel />
 
       {unverified.length > 0 && (
         <p className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning" data-testid="no-verify-summary">

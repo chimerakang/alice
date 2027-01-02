@@ -3,6 +3,7 @@ import { clsx } from "clsx";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Inbox, Plus } from "lucide-react";
+import FleetReadinessPanel from "@/components/fleet/FleetReadinessPanel";
 import FleetTaskCard from "@/components/fleet/FleetTaskCard";
 import FleetUnavailable from "@/components/fleet/FleetUnavailable";
 import FleetDispatchForm from "@/components/fleet/FleetDispatchForm";
@@ -87,6 +88,8 @@ export default function Fleet() {
           </button>
         </div>
       </div>
+
+      <FleetReadinessPanel compact />
 
       <div className="flex flex-wrap gap-2" data-testid="fleet-counts">
         <Stat label={t("fleet.counts.running")} value={counts.running} tone="text-primary" />

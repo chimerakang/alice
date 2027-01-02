@@ -33,6 +33,7 @@
 | `close_pending` | 前置任務已完成並合併，只差 issue 未關閉 | 在卡片上按「關閉 issue」，或開啟專案的自動關閉（見 [`FLEET_ISSUE_SYNC.md`](FLEET_ISSUE_SYNC.md)） |
 | `open` | 前置尚未結案（包括前置任務被取消） | 完成前置 |
 | `not_landed` | 前置已結案，成果還沒進目標分支 | 核准或合併前置的任務 |
+| `containment_not_ready` | 相依都已完成，但 Ship 任務的沙箱無法啟動或缺少憑證（見 `FLEET_CONTAINMENT.md`） | 修好並重啟後自動開工 |
 | `unknown` | 讀不到 GitHub 或遠端 | 自動重試；無法確認時不會開工 |
 
 連續讀取失敗時，`detail` 保留第一次的錯誤訊息，只更新檢查時間；原因改變時才換新，避免事件紀錄重複增加。

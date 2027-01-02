@@ -175,7 +175,8 @@ message FleetIssueOpen {
 // FleetDependencyWait is why a task cannot start yet.
 message FleetDependencyWait {
   // The reason that matters most, one of the blockers' states. "unknown" when
-  // GitHub or the repository could not be read.
+  // GitHub or the repository could not be read; "containment_not_ready" when
+  // nothing holds the issue back but ship tasks cannot run in the sandbox.
   string state = 1;
   // Every issue that holds the task back.
   repeated FleetDependencyBlocker blockers = 2;

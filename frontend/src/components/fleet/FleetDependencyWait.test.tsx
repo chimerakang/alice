@@ -15,7 +15,7 @@ import FleetTaskCard from "./FleetTaskCard";
 import { describeEvent, groupByColumn, statusLabelKey } from "@/lib/fleet";
 import { useFleetStore } from "@/stores/fleetStore";
 
-const STATES: FleetDependencyState[] = ["open", "close_pending", "not_completed", "cycle", "self", "not_landed", "issue_busy", "unknown"];
+const STATES: FleetDependencyState[] = ["open", "close_pending", "not_completed", "cycle", "self", "not_landed", "issue_busy", "containment_not_ready", "unknown"];
 
 const wait = (over: Partial<FleetDependencyWait> = {}): FleetDependencyWait => ({
   state: "open",

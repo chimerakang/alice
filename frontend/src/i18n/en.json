@@ -920,6 +920,7 @@
       "state_self": "The issue lists itself as a dependency. Remove that line from the issue.",
       "state_not_landed": "The issues are done, but their work is not in the target branch yet. Starts once it is.",
       "state_issue_busy": "Another task is handling this issue. Starts only after that one ends.",
+      "state_containment_not_ready": "Nothing holds the issue back, but the ship task sandbox is not ready. Starts by itself once it is.",
       "state_unknown": "The dependencies could not be confirmed, so it is not started. Checked again automatically.",
       "blocker_open": "not done yet",
       "blocker_close_pending": "task done, issue left to close",
@@ -928,6 +929,7 @@
       "blocker_self": "depends on itself",
       "blocker_not_landed": "not in the target branch yet",
       "blocker_issue_busy": "handled by another task",
+      "blocker_containment_not_ready": "the task sandbox is not ready",
       "blocker_unknown": "could not be confirmed"
     },
     "shape": {
@@ -1412,6 +1414,20 @@
         "pending": "running",
         "failed": "failed",
         "unknown": "cannot be determined"
+      }
+    },
+    "readiness": {
+      "title": "Ship sandbox readiness",
+      "recheck": "Check again",
+      "details": "See details",
+      "clear": "Nothing found.",
+      "blocked": "Blocking problems: {{blockers}}. They stop ship tasks at \"needs decision\". Warnings: {{warnings}}.",
+      "warnings": "Tasks can start, but verify commands may fail. Warnings: {{warnings}}.",
+      "caveat": "Verify commands were only read, not run; one that is not listed may still fail. Trying the commands below runs them outside the sandbox and does not prove it either.",
+      "severity": {
+        "blocker": "Blocker",
+        "warning": "Warning",
+        "info": "Note"
       }
     },
     "tools": {

@@ -482,3 +482,31 @@ func TestContainedShipDeclaresThenRunsOnApproval(t *testing.T) {
 		t.Fatalf("execution is not in the audit log: %+v", audit)
 	}
 }
+
+// A pull request merged on GitHub finishes its task when only items for after
+// the approval are left: they need a done task to be carried out, and keep
+// the issue open.
+func TestMergedOutsideWithExternalItemsFinishes(t *testing.T) {
+	e := newIssueSyncEnv(t)
+	ctx := context.Background()
+	task := e.task(213, fleet.TrustDirectPR, &yes, toReview...)
+	e.setPR(task, 9, "MERGED")
+	e.tick("first") // the external one is still open on the issue
+	decision := acceptDecisionPending
+	e.sync.Acceptance = func(context.Context, string) (acceptState, error) {
+		state := acceptStateOf(decision, acceptDecisionPending)
+		state.Items[0].Text, state.Items[1].Text, state.Items[1].External = "first", "second", true
+		return state, nil
+	}
+	check := func(want fleet.Status) {
+		t.Helper()
+		result := e.run(task, IssueSyncOptions{AuthorizeClose: true})
+		got, err := e.svc.Store.GetTask(ctx, task.ID)
+		if err != nil || got.Status != want || result.Closed {
+			t.Fatalf("status %s, closed %v, %v; want %s and an open issue", got.Status, result.Closed, err, want)
+		}
+	}
+	check(fleet.StatusReviewReady)
+	decision = acceptDecisionApproved
+	check(fleet.StatusDone)
+}

@@ -16,6 +16,7 @@ import (
 func (wi *WebInterface) registerFleetToolRoutes(mux routeMux) {
 	mux.HandleFunc("GET /api/fleet/projects/{id}/tools", wi.fleetToolsHandler(false, wi.fleetProjectToolReport))
 	mux.HandleFunc("POST /api/fleet/projects/{id}/tools/check", wi.fleetToolsHandler(true, wi.fleetProjectToolReport))
+	mux.HandleFunc("GET /api/fleet/readiness", wi.fleetToolsHandler(false, wi.fleetReadiness))
 	mux.HandleFunc("GET /api/fleet/tasks/{id}/tools", wi.fleetToolsHandler(false, wi.fleetTaskToolReport))
 }
 
@@ -118,4 +119,20 @@ func nonNilToolReport(r FleetToolReport) FleetToolReport {
 		r.SearchPath = []string{}
 	}
 	return r
+}
+
+// fleetReadiness is the sandbox check of fleet_readiness.go, in the language
+// of the page.
+func (wi *WebInterface) fleetReadiness(ctx context.Context, svc *FleetService, r *http.Request) (any, error) {
+	report, err := svc.Readiness(ctx)
+	if err != nil {
+		return nil, err
+	}
+	messages, err := newBundledI18nManager("zh-TW")
+	if err != nil {
+		return nil, err
+	}
+	lang := r.URL.Query().Get("lang")
+	report.localize(func(key string) string { return messages.GetMessage(lang, key, nil) })
+	return report, nil
 }

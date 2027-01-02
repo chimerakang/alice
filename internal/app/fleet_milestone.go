@@ -61,6 +61,7 @@ const (
 	reasonNeedsDetail      = "needs_clarification"
 	reasonDispatchFailed   = "dispatch_failed"
 	reasonNoVerifyCommands = "no_verify_commands"
+	reasonNotReady         = "containment_not_ready"
 	reasonResearch         = issueGateReasonResearch
 )
 
@@ -428,6 +429,10 @@ func (m *milestoneBatches) start(ctx context.Context, batch milestoneBatch, proj
 		it.Reason, it.Detail = reasonDispatchFailed, err.Error()
 		if errors.Is(err, fleet.ErrNoVerifyCommands) {
 			it.Reason, it.Detail = reasonNoVerifyCommands, ""
+		}
+		var notReady *fleetNotReadyError
+		if errors.As(err, &notReady) {
+			it.Reason, it.Detail = reasonNotReady, notReady.Reason
 		}
 		return fleet.Task{}, err
 	}

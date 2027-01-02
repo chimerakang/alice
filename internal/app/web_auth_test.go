@@ -696,7 +696,7 @@ func TestMainScrubsTheAccountBeforeStartingAnything(t *testing.T) {
 		return names
 	}
 	// What may come first: the subcommands, which exit, and log setup.
-	allowed := []string{"len", "exportHermesHistory", "hashPasswordCommand", "log.Fatalf",
+	allowed := []string{"len", "exportHermesHistory", "hashPasswordCommand", "fleetReadinessCLI", "log.Fatalf",
 		"fmt.Fprintln", "os.Exit", "log.SetFlags"}
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)

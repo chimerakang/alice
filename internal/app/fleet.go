@@ -389,6 +389,9 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 	if err != nil {
 		return nil, fmt.Errorf("fleet.containment.suspect_rules: %w", err)
 	}
+	if _, err := cfg.Containment.verifyRules(); err != nil {
+		return nil, err
+	}
 	externalItems, err := fleet.NewItemMatcher(cfg.Containment.ExternalItemPatterns)
 	if err != nil {
 		return nil, fmt.Errorf("fleet.containment.external_item_patterns: %w", err)

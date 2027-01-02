@@ -7,12 +7,49 @@ Ship 任務在擁有者核准前，不能對 worktree 以外造成效果，也�
 ## 預設值與升級行為
 
 - **預設開啟。** `fleet.containment` 沒有設定時等同 `"mode": "sandbox"`。升級並重啟後，新的 Ship 執行立即進沙箱，不需要改 `config.json`。
-- 因此**沒有先設定 agent 憑證就升級，所有 Ship 任務會停在 `needs_decision`**。不會失敗、也不會裸跑；補上憑證並重啟後按重試即可。
+- 因此**沒有先設定 agent 憑證就升級，所有 Ship 任務會停在 `needs_decision`**。不會失敗、也不會裸跑；補上憑證並重啟後按重試即可。升級前請先跑下方的就緒檢查。
 - 升級前已在沙箱外跑過的任務可以繼續做完，但隔離紀錄不會變成「已隔離」，自動交付一律交給人工（`containment_unverified`）。
 - Alice 的資料庫會自動加上專案的 `task_env` 欄位，不需手動遷移。
 
+## 升級前的就緒檢查
+
+舊版仍在執行時就能檢查，不必重啟。用新版程式另外編一個執行檔，在 **Alice 的工作目錄**（有 `config.json` 的地方）執行：
+
+```bash
+/path/to/new/alice check-fleet-readiness            # 可加 --lang en、--json
+```
+
+它只讀取：資料庫以唯讀開啟、不做 migration、不取執行鎖、不改任何設定、不執行驗收指令。憑證只判斷「有沒有設定」，輸出只有變數名稱，不含值。
+
+| 結束碼 | 意義 |
+|---|---|
+| 0 | 沒有發現問題 |
+| 1 | 有「阻擋」：Ship 任務會停在 `needs_decision`，agent 不會啟動。**先修好再升級** |
+| 2 | 無法檢查（設定檔或資料庫讀不到、參數錯誤） |
+| 3 | 只有「警告」：任務能啟動，但驗收指令可能失敗 |
+
+檢查項目：
+
+- 阻擋：缺少 agent 憑證、專案 `task_env` 的變數沒有設定、不是 macOS 或 `sandbox-exec` 無法啟動、隔離設定無效。
+- 警告：驗收指令（以及它直接執行的 repo 內 shell script）中，Godot 沒有改 `HOME`、Godot 匯出、`playwright install`、Docker、查看或控制其他行程、`gh`／`git push`、讀取沙箱禁止的路徑、連到 Alice 的埠。Godot 專案若看不出如何啟動引擎（例如 `make test`）也會提醒。
+- 同時列出還在排隊、執行中、等待相依的 Ship 任務數。
+
+限制：
+
+- **憑證以執行指令的那個 shell 環境判斷。** launchd 啟動的服務環境不同，shell 裡有設定不代表服務也有。
+- **驗收指令只做文字比對。** 沒有列出不代表一定能通過；`make`、`npm run` 等內部步驟看不到。專案頁的「試跑驗收指令」不在沙箱內執行，也不能證明。
+- 誤判時可用 `fleet.containment.verify_rules` 取代預設規則。
+
+升級後，同一個檢查會以服務自己的環境執行：
+
+- 啟動時把阻擋與警告寫入 log，並以一則 Telegram 訊息通知擁有者（沒有問題就不通知）。
+- Dashboard 的 Fleet 看板在有問題時顯示摘要，專案管理頁顯示完整內容並可重新檢查（`GET /api/fleet/readiness`）。
+- 沙箱無法啟動或缺少憑證時，**里程碑批次不再派出新任務，等待相依的任務也不會釋放**，原因顯示為「隔離環境尚未就緒」；修好並重啟後自動繼續。
+- 手動派的單一任務仍會建立，停在 `needs_decision` 並指出缺哪個變數。**升級時已在排隊的任務也會這樣停下**，修好後需逐一重試，所以請在升級前檢查。
+
 ## 部署前必做
 
+0. 執行上面的 `check-fleet-readiness`，結束碼為 1 時不要升級；為 3 時先處理列出的驗收指令。
 1. **先設定 agent 憑證。** 沙箱內讀不到系統鑰匙圈，請在 Alice 行程的環境變數放 `CLAUDE_CODE_OAUTH_TOKEN`（以 `claude setup-token` 產生，建議）或 `ANTHROPIC_API_KEY`（走 API 計費）。沒有設定時，所有 Ship 任務會直接停在 `needs_decision`（`missing credential: …`）。launchd 啟動的服務要寫在 plist 的 `EnvironmentVariables`（任務讀不到 `~/Library/LaunchAgents`）。
 2. （選用）`ALICE_GITHUB_READ_TOKEN`：唯讀的 fine-grained token，會以 `GH_TOKEN` 交給任務。請自行確認它沒有任何寫入權限，Fleet 無法檢查。沒有設定時，任務仍會拿到派工當下的 issue 與留言快照。
 3. 檢查各專案的驗收指令需要什麼，見下方「驗收指令在沙箱內需要的路徑」。**Godot 專案一定要先改指令**，私有 Go 模組與私有 npm registry 也需要設定。
@@ -96,12 +133,12 @@ FLEET_TOOLCHAIN_TESTS=1 go test ./internal/app -run 'TestContainedToolchains/^go
 **未驗證**（只依規則推論，啟用前請自行試跑）：
 
 - 各註冊專案自己的完整驗收指令；上表只涵蓋指令類型。
-- 真實的 Claude 模型會話：沙箱內沒有鑰匙圈，這次沒有可用的憑證，只確認了 `claude --version` 能在沙箱內執行。
+- **真實的 Claude 模型會話**：沙箱內沒有鑰匙圈，這次沒有可用的憑證，只確認了 `claude --version` 能在沙箱內執行。就緒檢查也只確認變數有設定，不會驗證憑證是否有效。升級後請先派一個小任務確認，再放行批次。
 - 私有 Go 模組：任務沒有 git 憑證，且讀不到 `~/Library/Application Support/go/env` 的 `GOPRIVATE`。可在 `project_tools` 的 `env` 設 `GOPROXY=file:///Users/<你>/go/pkg/mod/cache/download,https://proxy.golang.org` 使用本機已下載的版本。
 - 私有 npm registry：讀不到 `~/.npmrc`，需改用專案內的 `.npmrc` 搭配 `task_env` 的變數。
 - `uv` 下載新的 Python：會寫入 `~/.local/share/uv`，預期被拒；請先在沙箱外安裝，或設 `UV_PYTHON_INSTALL_DIR` 到 checkout 內。
 - `npx playwright install`：會寫入 `~/Library/Caches/ms-playwright`，預期被拒；請先在沙箱外安裝與專案相符的版本。Firefox、WebKit、有畫面（headed）模式與其他 Playwright 版本未測。
-- Godot 匯出（export templates 在 `~/Library/Application Support/Godot`）、`.import` 大量資源、需要 GPU 的模式，以及用 `extra_write` 開放該目錄的做法。
+- **Godot 匯出**（export templates 在 `~/Library/Application Support/Godot`）、`.import` 大量資源、需要 GPU 的模式，以及用 `extra_write` 開放該目錄的做法。
 
 ## 對外動作
 
@@ -127,11 +164,13 @@ issue 驗收條件中以「關閉」「在 #N 留言」等開頭，或標了 `[�
   "deny_local_ports": [],
   "seed_files": ["~/.claude/CLAUDE.md"],
   "suspect_rules": [],
+  "verify_rules": [],
   "external_item_patterns": []
 }
 ```
 
-- `deny_read`、`extra_write`、`deny_local_ports`、`task_env` 是在預設之外追加；`inherit_env`、`agent_env`、`seed_files`、`suspect_rules`、`external_item_patterns` 有值時取代預設。
+- `deny_read`、`extra_write`、`deny_local_ports`、`task_env` 是在預設之外追加；`inherit_env`、`agent_env`、`seed_files`、`suspect_rules`、`verify_rules`、`external_item_patterns` 有值時取代預設。
 - `seed_files` 省略時複製擁有者的 `~/.claude/CLAUDE.md` 給 agent；設 `[]` 則不複製。
 - `suspect_rules` 的格式是 `{"id": "...", "tools": ["Bash"], "pattern": "正規表示式"}`；`tools` 省略表示所有工具。樣式無效時 Fleet 不會啟動，並在 log 說明是哪一條。
+- `verify_rules` 是就緒檢查用的規則，只影響提醒，不影響沙箱。格式是 `{"id": "...", "pattern": "正規表示式", "unless": "已處理時會符合的樣式，可省略"}`。
 - `mode` 只接受 `sandbox` 與 `off`，其他值會讓 Fleet 拒絕啟動，不會悄悄關閉隔離。

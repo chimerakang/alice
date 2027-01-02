@@ -165,7 +165,32 @@ func loadRuntimeConfig() (*Config, error) {
 	return config, nil
 }
 
+// LoadConfig reads the configuration and refuses one Alice cannot start with.
 func LoadConfig() (*Config, error) {
+	config, err := readConfig()
+	if err != nil {
+		return nil, err
+	}
+
+	// 驗證必要欄位
+	if config.TelegramToken == "" {
+		return nil, fmt.Errorf("missing TELEGRAM_BOT_TOKEN (env or config.json)")
+	}
+
+	// 驗證 Web 介面配置
+	if err := validateWebConfig(config); err != nil {
+		return nil, err
+	}
+
+	// 應用透明度設定
+	applyTransparencyConfig(config)
+
+	return config, nil
+}
+
+// readConfig returns the defaults overlaid with config.json and the
+// environment, without judging the result.
+func readConfig() (*Config, error) {
 	config := &Config{
 		Model:                       "sonnet",
 		DefaultProjectDir:           ".",
@@ -361,19 +386,6 @@ func LoadConfig() (*Config, error) {
 		config.Multimedia.VoiceToTextProvider = v
 	}
 
-	// 驗證必要欄位
-	if config.TelegramToken == "" {
-		return nil, fmt.Errorf("missing TELEGRAM_BOT_TOKEN (env or config.json)")
-	}
-
-	// 驗證 Web 介面配置
-	if err := validateWebConfig(config); err != nil {
-		return nil, err
-	}
-
-	// 應用透明度設定
-	applyTransparencyConfig(config)
-
 	return config, nil
 }
 
@@ -430,6 +442,10 @@ func Main() {
 			log.Fatalf("export hermes history: %v", err)
 		}
 		return
+	}
+
+	if len(os.Args) > 1 && os.Args[1] == fleetReadinessCommand {
+		os.Exit(fleetReadinessCLI(os.Args[2:], os.Stdout, os.Stderr))
 	}
 
 	if len(os.Args) > 1 && os.Args[1] == hashPasswordUsage {
@@ -714,8 +730,11 @@ func Main() {
 		log.Printf("⚠️ Warning: fleet.containment is off: ship tasks run with your own access")
 	}
 	svc, err := NewFleetService(config.Fleet, fleetDatabase(), config.DatabasePath, config.Model)
+	var readiness FleetReadiness
 	if err == nil {
 		svc.Routing = config.ModelRouting
+		// Before the scheduler turns waiting tasks into stopped ones.
+		readiness, _ = svc.logReadiness(appCtx)
 		err = svc.Start(appCtx)
 	}
 	if err != nil {
@@ -726,6 +745,7 @@ func Main() {
 			log.Printf("⚠️ Warning: fleet task cards unavailable: %v", err)
 			tgBot.fleet = svc
 		}
+		tgBot.fleetReadinessNotice(readiness)
 		if lister, ok := globalStorage.(topicProjectDirLister); ok {
 			if n, err := svc.BackfillTopicProjects(appCtx, lister); err != nil {
 				log.Printf("⚠️ Warning: fleet project backfill: %v", err)

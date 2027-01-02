@@ -920,6 +920,7 @@
       "state_self": "這張 issue 把自己列為相依。請移除內文裡的那一行。",
       "state_not_landed": "前置 issue 已完成，但成果還沒進入目標分支，進入後才開工。",
       "state_issue_busy": "另一個任務正在處理這張 issue，等它結束後才開工。",
+      "state_containment_not_ready": "沒有相依要等，但 Ship 任務的隔離環境尚未就緒。修好後自動開工。",
       "state_unknown": "無法確認前置 issue 的狀態，先不開工，稍後自動重查。",
       "blocker_open": "尚未完成",
       "blocker_close_pending": "任務已完成，只差關閉 issue",
@@ -928,6 +929,7 @@
       "blocker_self": "相依於自己",
       "blocker_not_landed": "尚未進入目標分支",
       "blocker_issue_busy": "由另一個任務處理中",
+      "blocker_containment_not_ready": "隔離環境尚未就緒",
       "blocker_unknown": "無法確認"
     },
     "shape": {
@@ -1411,6 +1413,20 @@
         "pending": "執行中",
         "failed": "失敗",
         "unknown": "無法判定"
+      }
+    },
+    "readiness": {
+      "title": "Ship 沙箱就緒檢查",
+      "recheck": "重新檢查",
+      "details": "查看詳情",
+      "clear": "沒有發現問題。",
+      "blocked": "{{blockers}} 項問題會讓 Ship 任務停在「待決定」，另有 {{warnings}} 項警告。",
+      "warnings": "任務可以啟動，但有 {{warnings}} 項驗收指令可能會失敗。",
+      "caveat": "驗收指令只做文字比對、沒有執行；沒列出不代表一定能通過。「試跑驗收指令」不在沙箱內執行，也不能證明。",
+      "severity": {
+        "blocker": "阻擋",
+        "warning": "警告",
+        "info": "說明"
       }
     },
     "tools": {

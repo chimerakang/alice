@@ -263,6 +263,10 @@ func (f *FleetService) recheckWaiting(ctx context.Context, taskID string, pass *
 		f.linkBlockers(ctx, pass.project, unmet)
 		return keep(newDependencyWait(unmet))
 	}
+	var notReady *fleetNotReadyError
+	if err := f.shipReady(ctx, pass.project); errors.As(err, &notReady) {
+		return keep(dependencyWait{State: dependencyNotReady, Detail: fleetClip(notReady.Reason, 300)})
+	}
 
 	f.dispatchMu.Lock()
 	defer f.dispatchMu.Unlock()

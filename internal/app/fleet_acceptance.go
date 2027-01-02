@@ -63,6 +63,9 @@ const (
 const (
 	acceptGateItemsOpen       = "items_not_approved"
 	acceptGateDeliveryPending = "delivery_incomplete"
+	// acceptGateExternalPending: only items carried out after the approval
+	// are left.
+	acceptGateExternalPending = "external_pending"
 )
 
 type acceptCriterion struct {

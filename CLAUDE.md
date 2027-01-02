@@ -65,7 +65,7 @@ Hermes planner/executor、plan-execute engine 的執行路徑與 `/hermes`、`/g
 - Deployment Architecture、Startup Sequence、Project Structure：讀 [`docs/arch/deployment.md`](docs/arch/deployment.md) 與 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
 - Task & Issue Management、`MASTER_TASKS.md` 生成：讀 [`docs/playbooks/tasks.md`](docs/playbooks/tasks.md)
 - Subtask 拆分框架與驗收標準：讀 [`docs/SUBTASK_FRAMEWORK.md`](docs/SUBTASK_FRAMEWORK.md) 與 [`docs/SUBTASK_DECISION_CARD.md`](docs/SUBTASK_DECISION_CARD.md)
-- Ship 任務沙箱隔離（`fleet.containment`、部署前要設的 agent 憑證、對外動作 `external-actions`、`FleetContainmentPassed`）：讀 [`docs/FLEET_CONTAINMENT.md`](docs/FLEET_CONTAINMENT.md)
+- Ship 任務沙箱隔離（`fleet.containment`、部署前要設的 agent 憑證、升級前的 `check-fleet-readiness`、對外動作 `external-actions`、`FleetContainmentPassed`）：讀 [`docs/FLEET_CONTAINMENT.md`](docs/FLEET_CONTAINMENT.md)
 - Fleet Ship 完成後的獨立 AI Code Review（`ai_review` binding、`FleetReviewPassed`）、人工放行：讀 [`docs/FLEET_REVIEW.md`](docs/FLEET_REVIEW.md)
 - 合併後關閉 issue（`issue_auto_close`、`issue_open`）、PR 在 GitHub 直接合併後的對帳、local-only 任務推送後的 issue 回寫與複查：讀 [`docs/FLEET_ISSUE_SYNC.md`](docs/FLEET_ISSUE_SYNC.md)
 - 合併被 PR 檢查（CI）擋下、緩衝時間與 `skip_merge_checks`：讀 [`docs/FLEET_MERGE_CHECKS.md`](docs/FLEET_MERGE_CHECKS.md)

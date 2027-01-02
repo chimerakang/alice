@@ -18,14 +18,15 @@ import (
 
 // Why one dependency holds an issue back.
 const (
-	dependencyOpen         = "open"          // still open: its work is to come
-	dependencyClosePending = "close_pending" // still open, but the task that handled it is done and merged
-	dependencyNotCompleted = "not_completed" // closed without being done: the work is not coming
-	dependencyCycle        = "cycle"         // it depends, in turn, on the issue itself
-	dependencySelf         = "self"          // the issue names itself
-	dependencyNotLanded    = "not_landed"    // closed as done, but its work is not in the target branch yet
-	dependencyIssueBusy    = "issue_busy"    // another task is handling the waiting issue itself
-	dependencyUnknown      = "unknown"       // it could not be read, so nothing may be assumed
+	dependencyOpen         = "open"                  // still open: its work is to come
+	dependencyClosePending = "close_pending"         // still open, but the task that handled it is done and merged
+	dependencyNotCompleted = "not_completed"         // closed without being done: the work is not coming
+	dependencyCycle        = "cycle"                 // it depends, in turn, on the issue itself
+	dependencySelf         = "self"                  // the issue names itself
+	dependencyNotLanded    = "not_landed"            // closed as done, but its work is not in the target branch yet
+	dependencyIssueBusy    = "issue_busy"            // another task is handling the waiting issue itself
+	dependencyNotReady     = "containment_not_ready" // nothing holds it back, but ship tasks cannot run; see shipReady
+	dependencyUnknown      = "unknown"               // it could not be read, so nothing may be assumed
 )
 
 // dependencySeverity orders the reasons: with several, the first one here

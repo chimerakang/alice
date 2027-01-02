@@ -48,6 +48,9 @@ type FleetContainmentConfig struct {
 	SeedFiles []string `json:"seed_files"`
 	// SuspectRules replaces the patterns that flag a task's tool calls.
 	SuspectRules []fleet.SuspectRule `json:"suspect_rules"`
+	// VerifyRules replaces the patterns of verify commands the readiness
+	// check warns about; see fleet_readiness.go.
+	VerifyRules []FleetVerifyRule `json:"verify_rules"`
 	// ExternalItemPatterns replaces the patterns that mark an acceptance
 	// item as an external write, done only after approval.
 	ExternalItemPatterns []string `json:"external_item_patterns"`
@@ -82,6 +85,14 @@ func (c FleetContainmentConfig) off() bool {
 	return strings.EqualFold(strings.TrimSpace(c.Mode), fleetContainmentOff)
 }
 
+// readTokenEnv names the host variable of the read-only GitHub token.
+func (c FleetContainmentConfig) readTokenEnv() string {
+	if name := strings.TrimSpace(c.GitHubReadTokenEnv); name != "" {
+		return name
+	}
+	return defaultFleetReadTokenEnv
+}
+
 // build returns the containment for ship tasks, or nil when it is off.
 // appDir is Alice's working directory, where its secrets live.
 func (c FleetContainmentConfig) build(appDir, stateRoot, databasePath, webPort string) (*fleet.Containment, error) {
@@ -113,11 +124,7 @@ func (c FleetContainmentConfig) build(appDir, stateRoot, databasePath, webPort s
 	if n, err := strconv.Atoi(strings.TrimSpace(webPort)); err == nil {
 		ports = append(ports, n)
 	}
-	token := strings.TrimSpace(c.GitHubReadTokenEnv)
-	if token == "" {
-		token = defaultFleetReadTokenEnv
-	}
-	taskEnv := append([]string{"GH_TOKEN=" + token}, c.TaskEnv...)
+	taskEnv := append([]string{"GH_TOKEN=" + c.readTokenEnv()}, c.TaskEnv...)
 	for _, spec := range append(append([]string{}, taskEnv...), c.AgentEnv...) {
 		if err := fleet.ValidateEnvSpec(spec); err != nil {
 			return nil, fmt.Errorf("fleet.containment: %w", err)

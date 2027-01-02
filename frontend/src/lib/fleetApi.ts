@@ -169,7 +169,32 @@ export interface FleetToolReport {
   environments?: { for: string; applied: boolean; set: string[]; removed: string[] }[];
 }
 
+export interface FleetReadinessFinding {
+  code: string;
+  severity: "blocker" | "warning" | "info";
+  project?: string;
+  /** Variable names, never values. */
+  names?: string[];
+  command?: string;
+  file?: string;
+  detail?: string;
+  /** The finding in words, in the language asked for. */
+  message?: string;
+}
+
+/** Whether ship tasks can run in the sandbox here. */
+export interface FleetReadiness {
+  checked_at: string;
+  run_as: string;
+  mode: "sandbox" | "off";
+  ready: boolean;
+  projects: number;
+  tasks: { queued: number; active: number; held: number };
+  findings: FleetReadinessFinding[];
+}
+
 export const fleetApi = {
+  getReadiness: (lang: string) => request<FleetReadiness>("GET", `/api/fleet/readiness${query({ lang })}`),
   getProjectTools: (id: string) => request<FleetToolReport>("GET", `/api/fleet/projects/${enc(id)}/tools`),
   recheckProjectTools: (id: string) => request<FleetToolReport>("POST", `/api/fleet/projects/${enc(id)}/tools/check`, {}, true),
   getTaskTools: (id: string) => request<FleetToolReport>("GET", `/api/fleet/tasks/${enc(id)}/tools`),
