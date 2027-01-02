@@ -4876,8 +4876,9 @@ type FleetError struct {
 	// Set when code is "action_unavailable": why the command was refused.
 	Blocked *FleetBlockedAction `protobuf:"bytes,3,opt,name=blocked,proto3" json:"blocked,omitempty"`
 	// Set when code is "checks_pending", "checks_failed",
-	// "checks_not_registered" or "checks_unreadable": why the pull request was
-	// not merged. The task is as it was.
+	// "checks_not_registered" or "checks_unreadable", or, for a task its owner
+	// waved through, "waiver_stale", "waiver_pr_state", "waiver_pr_target" or
+	// "waiver_pr_head": why it was not merged. The task is as it was.
 	MergeHold     *FleetMergeHold `protobuf:"bytes,4,opt,name=merge_hold,json=mergeHold,proto3" json:"merge_hold,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4951,7 +4952,11 @@ type FleetMergeHold struct {
 	Failed  []string `protobuf:"bytes,4,rep,name=failed,proto3" json:"failed,omitempty"`
 	// With "checks_not_registered": how long until the absence of checks is
 	// taken to mean there are none.
-	WaitSeconds   int32 `protobuf:"varint,5,opt,name=wait_seconds,json=waitSeconds,proto3" json:"wait_seconds,omitempty"`
+	WaitSeconds int32 `protobuf:"varint,5,opt,name=wait_seconds,json=waitSeconds,proto3" json:"wait_seconds,omitempty"`
+	// With "waiver_pr_state", "waiver_pr_target" or "waiver_pr_head", for a task
+	// its owner waved through: what the pull request has, and what it should.
+	Got           string `protobuf:"bytes,6,opt,name=got,proto3" json:"got,omitempty"`
+	Want          string `protobuf:"bytes,7,opt,name=want,proto3" json:"want,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5019,6 +5024,20 @@ func (x *FleetMergeHold) GetWaitSeconds() int32 {
 		return x.WaitSeconds
 	}
 	return 0
+}
+
+func (x *FleetMergeHold) GetGot() string {
+	if x != nil {
+		return x.Got
+	}
+	return ""
+}
+
+func (x *FleetMergeHold) GetWant() string {
+	if x != nil {
+		return x.Want
+	}
+	return ""
 }
 
 var File_alice_v1_fleet_proto protoreflect.FileDescriptor
@@ -5481,13 +5500,15 @@ const file_alice_v1_fleet_proto_rawDesc = "" +
 	"\x04code\x18\x02 \x01(\tR\x04code\x126\n" +
 	"\ablocked\x18\x03 \x01(\v2\x1c.alice.v1.FleetBlockedActionR\ablocked\x127\n" +
 	"\n" +
-	"merge_hold\x18\x04 \x01(\v2\x18.alice.v1.FleetMergeHoldR\tmergeHold\"\x99\x01\n" +
+	"merge_hold\x18\x04 \x01(\v2\x18.alice.v1.FleetMergeHoldR\tmergeHold\"\xbf\x01\n" +
 	"\x0eFleetMergeHold\x12\x1b\n" +
 	"\tpr_number\x18\x01 \x01(\x05R\bprNumber\x12\x15\n" +
 	"\x06pr_url\x18\x02 \x01(\tR\x05prUrl\x12\x18\n" +
 	"\apending\x18\x03 \x03(\tR\apending\x12\x16\n" +
 	"\x06failed\x18\x04 \x03(\tR\x06failed\x12!\n" +
-	"\fwait_seconds\x18\x05 \x01(\x05R\vwaitSecondsB0Z.github.com/alice/proto/gen/go/alice/v1;alicev1b\x06proto3"
+	"\fwait_seconds\x18\x05 \x01(\x05R\vwaitSeconds\x12\x10\n" +
+	"\x03got\x18\x06 \x01(\tR\x03got\x12\x12\n" +
+	"\x04want\x18\a \x01(\tR\x04wantB0Z.github.com/alice/proto/gen/go/alice/v1;alicev1b\x06proto3"
 
 var (
 	file_alice_v1_fleet_proto_rawDescOnce sync.Once

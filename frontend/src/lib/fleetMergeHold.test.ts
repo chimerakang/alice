@@ -32,6 +32,17 @@ describe("mergeHoldText", () => {
     }
   });
 
+  it.each(["zh-TW", "en"])("says in %s why a waved-through task was not merged", (lang) => {
+    const t = i18n.getFixedT(lang);
+    const texts = ["waiver_stale", "waiver_pr_state", "waiver_pr_target", "waiver_pr_head"].map((code) =>
+      mergeHoldText(t, new FleetApiError(409, code, "fleet: raw", { ...hold, got: "release", want: "develop" })),
+    );
+    expect(new Set(texts).size).toBe(4);
+    for (const text of texts) expect(text).not.toMatch(/^$|[{}]|fleet\.|raw/);
+    expect(texts[2]).toContain("release");
+    expect(texts[2]).toContain("develop");
+  });
+
   it("leaves other errors alone", () => {
     const t = i18n.getFixedT("en");
     expect(mergeHoldText(t, new FleetApiError(409, "conflict", "busy"))).toBe("");

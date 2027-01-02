@@ -861,6 +861,12 @@
       "not_registered": "PR #{{number}} 尚未合併：PR 剛有更新，GitHub 還沒有登記任何檢查。任務狀態不變，請約 {{seconds}} 秒後再試一次。",
       "unreadable": "PR #{{number}} 尚未合併：目前讀不到 GitHub 的檢查狀態，無法確認檢查是否通過。任務狀態不變，請稍後再試；若持續發生，請確認網路與 gh 的登入狀態。"
     },
+    "merge_waiver": {
+      "stale": "尚未合併：人工放行之後，變更或驗證證據又有更新，先前的放行不再適用。任務會回到審查流程，請重新確認後再決定。",
+      "pr_state": "PR #{{number}} 尚未合併：PR 目前的狀態是 {{got}}，不是開啟中。任務狀態不變。",
+      "pr_target": "PR #{{number}} 尚未合併：PR 的目標分支是 {{got}}，任務的目標分支是 {{want}}。任務狀態不變，請先在 GitHub 修正目標分支。",
+      "pr_head": "PR #{{number}} 尚未合併：PR 目前的提交是 {{got}}，不是人工放行的 {{want}}。任務狀態不變，請先確認 PR 的內容。"
+    },
     "unavailable": {
       "disabled_title": "Fleet 尚未啟用",
       "disabled_body": "在 config.json 的 fleet 區塊把 enabled 設為 true 並重新啟動 Alice，這裡就會顯示所有專案的任務。",
@@ -1512,6 +1518,11 @@
         "not_yet": "尚未核准"
       },
       "outdated": "以上是第 {{n}} 輪審查時的結果，不涵蓋之後的變更或驗收。",
+      "waiver": {
+        "title": "人工放行",
+        "current": "{{time}} 由 {{actor}} 放行版本 {{head}}。AI 審查沒有通過這個版本，也不會再自動打回；驗收項目、CI 與合併仍需逐一完成。",
+        "superseded": "{{time}} 放行的是版本 {{head}}，之後變更或證據已更新，這次放行不再適用。"
+      },
       "round": "第 {{n}} 輪審查",
       "findings_count": "{{n}} 個問題",
       "version": "審查版本",

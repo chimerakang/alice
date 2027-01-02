@@ -1108,6 +1108,9 @@ func (a *fleetAutoDeliverer) explainReview(ctx context.Context, rec *autoDeliver
 		rec.Review = autoReviewOff
 		return stopAt(autoBlockReviewOff, "project binding "+FleetProjectBindingAIReview+" is not "+fleetAIReviewOn)
 	}
+	if view.Waiver.stands() {
+		return stopAt(autoBlockReview, "the owner waved this change through without a passing review; only the owner can land it")
+	}
 	if len(view.Rounds) == 0 || view.Rounds[len(view.Rounds)-1].Status == fleetReviewRunning {
 		rec.Review = autoReviewPending
 		return &autoStop{stage: autoStageWaiting, code: autoWaitReview, detail: "the review of " + shortSHA(snap.Head) + " has not finished"}

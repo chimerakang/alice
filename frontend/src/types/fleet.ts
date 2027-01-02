@@ -517,6 +517,9 @@ export interface FleetMergeHold {
   pending: string[];
   failed: string[];
   wait_seconds: number;
+  /** What the pull request has and should have, for a task that was waved through. */
+  got?: string;
+  want?: string;
 }
 
 /** One task's automatic delivery (#241), as GET /api/fleet/tasks/{id}/auto-delivery returns it. */
@@ -650,4 +653,20 @@ export interface FleetTaskReviews {
   /** The latest round's status, or "none". */
   result: string;
   outcome?: string;
+  /** The owner's latest decision to send the task on, while no round has followed it. Not a pass. */
+  waiver?: FleetReviewWaiver;
+}
+
+export interface FleetReviewWaiver {
+  actor: string;
+  via?: string;
+  at: string;
+  base_sha: string;
+  head_sha: string;
+  tree_sha: string;
+  evidence_sha256: string;
+  dirty: boolean;
+  round: number;
+  /** Set once the change or its evidence moved on. */
+  superseded_at?: string;
 }

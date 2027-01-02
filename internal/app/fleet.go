@@ -365,7 +365,7 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 		Budget:           budget,
 	}
 	deliverer := &fleet.Deliverer{Store: store, DirectPRDoneOnMerge: cfg.DirectPRDoneOnMerge,
-		Forge: &fleetMergeForge{Forge: fleet.GitHub{}, Grace: cfg.mergeChecksGrace(), Activity: ghPRActivity}}
+		Forge: &fleetMergeForge{Forge: fleet.GitHub{}, Grace: cfg.mergeChecksGrace(), Activity: ghPRActivity, MergeAt: ghAutoForge{}.Merge}}
 	// The tracker still ticks checklist items; what the issue is told, and
 	// when it is closed, is FleetIssueSync's.
 	issues := &fleet.IssueTracker{Store: store, NoComments: true}
@@ -405,8 +405,9 @@ func NewFleetService(cfg FleetConfig, db *sql.DB, databasePath, defaultModel str
 	}
 	if cfg.ReconcileIntervalMinutes >= 0 {
 		svc.Reconciler = &fleet.Reconciler{
-			Store:    store,
-			Interval: time.Duration(cfg.ReconcileIntervalMinutes) * time.Minute,
+			Store:        store,
+			PullRequests: fleetVerifiedPullRequests{svc.IssueSync},
+			Interval:     time.Duration(cfg.ReconcileIntervalMinutes) * time.Minute,
 		}
 	}
 	matcher, err := cfg.ScoutQuota.errorMatcher()

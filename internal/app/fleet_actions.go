@@ -157,6 +157,14 @@ func fleetTaskActions(in fleetActionInput) fleetActionSet {
 		}
 		allow(fleetOpReply, fleetOpDiscard)
 	case fleet.StatusNeedsDecision:
+		if in.Landed {
+			// Nothing is left to run or deliver. Once the merge is verified
+			// the issue sync finishes the task.
+			block(fleetOpRetry, fleetWhyAlreadyLanded, nil)
+			block(fleetOpPass, fleetWhyAlreadyLanded, nil)
+			allow(fleetOpReply, fleetOpDiscard)
+			return s
+		}
 		allow(fleetOpReply)
 		retry()
 		allow(fleetOpPass, fleetOpDiscard)
@@ -230,7 +238,7 @@ func (f *FleetService) TaskActionsForList(ctx context.Context, task fleet.Task) 
 
 func (f *FleetService) taskActions(ctx context.Context, task fleet.Task, noChanges func(context.Context, fleet.Task) bool) fleetActionSet {
 	in := fleetActionInput{Task: task}
-	if (task.Status == fleet.StatusReviewReady || task.Status == fleet.StatusDone) && task.PRNumber > 0 && f.Store != nil {
+	if (task.Status == fleet.StatusReviewReady || task.Status == fleet.StatusNeedsDecision || task.Status == fleet.StatusDone) && task.PRNumber > 0 && f.Store != nil {
 		landed, err := issueSyncPRLanded(ctx, f.Store, task)
 		if err != nil {
 			return fleetActionSet{Blocked: []fleetActionBlock{

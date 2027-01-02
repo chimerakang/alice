@@ -87,6 +87,8 @@ export function ciChecks(ci: FleetReviewCI): NonNullable<FleetReviewCI["checks"]
 
 /** One round's state. Anything unknown is an error: it must never read as a pass. */
 export function roundState(round: FleetReviewRound): ReviewState {
+  // The owner decided without this round: nothing follows from it any more.
+  if (round.outcome === "overruled") return "needs_human";
   switch (round.status) {
     case "running":
       return "running";

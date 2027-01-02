@@ -704,8 +704,9 @@ message FleetError {
   // Set when code is "action_unavailable": why the command was refused.
   FleetBlockedAction blocked = 3;
   // Set when code is "checks_pending", "checks_failed",
-  // "checks_not_registered" or "checks_unreadable": why the pull request was
-  // not merged. The task is as it was.
+  // "checks_not_registered" or "checks_unreadable", or, for a task its owner
+  // waved through, "waiver_stale", "waiver_pr_state", "waiver_pr_target" or
+  // "waiver_pr_head": why it was not merged. The task is as it was.
   FleetMergeHold merge_hold = 4;
 }
 
@@ -719,4 +720,8 @@ message FleetMergeHold {
   // With "checks_not_registered": how long until the absence of checks is
   // taken to mean there are none.
   int32 wait_seconds = 5;
+  // With "waiver_pr_state", "waiver_pr_target" or "waiver_pr_head", for a task
+  // its owner waved through: what the pull request has, and what it should.
+  string got = 6;
+  string want = 7;
 }

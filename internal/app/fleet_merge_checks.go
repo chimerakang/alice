@@ -70,6 +70,19 @@ type fleetMergeForge struct {
 	Grace    time.Duration
 	Activity func(ctx context.Context, dir string, number int) (fleetPRActivity, error)
 	Now      func() time.Time // nil uses time.Now
+	// MergeAt merges only while the pull request is at head. It is used when
+	// the landing is pinned to a commit; see pinWaivedLanding.
+	MergeAt func(ctx context.Context, dir string, number int, head string) error
+}
+
+func (f *fleetMergeForge) MergePullRequest(ctx context.Context, dir string, number int) error {
+	if head := fleetPinnedHead(ctx); head != "" {
+		if f.MergeAt == nil {
+			return errors.New("this forge cannot merge a pinned commit")
+		}
+		return f.MergeAt(ctx, dir, number, head)
+	}
+	return f.Forge.MergePullRequest(ctx, dir, number)
 }
 
 func (f *fleetMergeForge) PullRequestChecks(ctx context.Context, dir string, number int) ([]fleet.Check, error) {
@@ -138,6 +151,8 @@ type fleetMergeHold struct {
 	Pending     []string
 	Failed      []string
 	WaitSeconds int
+	// Got and Want say what differs, for a task that was waved through.
+	Got, Want string
 }
 
 // fleetMergeHoldOf reads the hold out of an approve or merge error. ok is
@@ -159,6 +174,10 @@ func fleetMergeHoldOf(err error) (hold fleetMergeHold, ok bool) {
 	var unreadable *fleetChecksUnreadableError
 	if errors.As(err, &unreadable) {
 		return fleetMergeHold{Code: fleetHoldUnreadable, Number: unreadable.Number}, true
+	}
+	var waived *fleetWaiverHoldError
+	if errors.As(err, &waived) {
+		return fleetMergeHold{Code: waived.Code, Number: waived.Number, Got: waived.Got, Want: waived.Want}, true
 	}
 	return fleetMergeHold{}, false
 }
@@ -187,6 +206,9 @@ func (h fleetMergeHold) message() (string, map[string]string) {
 	case fleetHoldNotRegistered:
 		vars["{seconds}"] = strconv.Itoa(h.WaitSeconds)
 		return "fleet_merge_checks_not_registered", vars
+	case fleetHoldWaiverStale, fleetHoldWaiverPRState, fleetHoldWaiverPRTarget, fleetHoldWaiverPRHead:
+		vars["{got}"], vars["{want}"] = h.Got, h.Want
+		return "fleet_merge_" + h.Code, vars
 	}
 	return "fleet_merge_checks_unreadable", vars
 }
@@ -195,5 +217,6 @@ func (h fleetMergeHold) proto() *alicev1.FleetMergeHold {
 	return &alicev1.FleetMergeHold{
 		PrNumber: int32(h.Number), PrUrl: h.URL,
 		Pending: h.Pending, Failed: h.Failed, WaitSeconds: int32(h.WaitSeconds),
+		Got: h.Got, Want: h.Want,
 	}
 }

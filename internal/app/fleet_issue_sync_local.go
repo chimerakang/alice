@@ -122,6 +122,9 @@ func (s *FleetIssueSync) needsRecheck(ctx context.Context, task fleet.Task) bool
 		return true
 	}
 	recent := time.Since(task.UpdatedAt) <= fleetIssueSyncLookback
+	if task.Status == fleet.StatusNeedsDecision && task.PRNumber > 0 && recent && s.mergedOutsideDue(task) {
+		return true
+	}
 	if s.landedLocally(ctx, task) {
 		project, err := s.Store.GetProject(ctx, task.ProjectID)
 		if err != nil {
